@@ -23,6 +23,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Searches and replacement skip non-regular files and bound match content.**
+  `search-code` and `search-and-replace` list FIFOs, sockets, devices and other
+  non-regular files under `skipped` with the reason `not a regular file`;
+  replacement also lists unreadable files and directories there instead of
+  silently omitting them. `search-code` stores at most 8 MiB of match and
+  context text and 1 MiB per line, marking cuts with `…[truncated]` and
+  `content_truncated: true` while keeping match totals exact.
 - **`large-write-file --backup --append` now makes and reports the backup.**
   Appending used to skip the requested backup and report none; it now saves the
   existing bytes and returns their path in `backup`. A backup that cannot be

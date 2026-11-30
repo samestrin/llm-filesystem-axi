@@ -69,7 +69,7 @@ A read larger than the size budget is **truncated, not refused**. The result car
 
 By default, a text replacement must match exactly once; an ambiguous match refuses the edit. Pass `--replace-all` to `edit-block`, `safe-edit`, `edit-blocks` or `edit-multiple-blocks` to replace every occurrence instead.
 
-`edit-block` and `safe-edit` require `--new`, and `edit-file --operation insert` or `replace` requires `--content`; left out, each used to read as empty text and delete the match or blank the line. Pass `--new ""` or `--content ""` to mean empty. `search-and-replace` skips `.git` directories. Every matched file it leaves unchanged is listed under `skipped` with its path and reason; if all matched files are skipped, it exits `1`.
+`edit-block` and `safe-edit` require `--new`, and `edit-file --operation insert` or `replace` requires `--content`; left out, each used to read as empty text and delete the match or blank the line. Pass `--new ""` or `--content ""` to mean empty. `search-and-replace` skips `.git` directories. It does not open FIFOs, sockets, devices or other non-regular files (including symlinks to them); each is listed under `skipped` with its path and `not a regular file`. Files and directories it cannot read are also listed there with their path and reason, while binary files remain silent policy skips. Every matched file it leaves unchanged is listed under `skipped` with its path and reason; if all matched files are skipped, it exits `1`.
 
 `safe-edit --dry-run` and `search-and-replace --dry-run` write nothing, and their output carries `dry_run: true` in every format, not only in the human text. A real run omits the field.
 
@@ -95,7 +95,9 @@ A search path that does not exist, or that is a file rather than a directory, is
 
 Search totals are exact for the input the search could read. `--max-results` (default 1000, selected by `0`) caps what a search lists, not what it counts: past the cap, `total_matches` and `total_files` (or `total` for `search-files`) still count every match (`total_files` counts the files that matched), and the result adds `shown`, `truncated: true` and a help line naming `--max-results`. Use `--max-results -1` for no limit. A search the cap did not cut carries no truncation marker and no hint.
 
-Both searches report files or directories they could not read under `skipped`, which contains a count and `path: reason` entries; a clean search has no `skipped` field. `search-code` reads lines up to 16 MiB instead of stopping at the previous 64 KiB scanner limit. A longer line no longer drops the whole file: matches found before that line remain listed and counted, and the file appears under `skipped`.
+`search-code` does not open FIFOs, sockets, devices or other non-regular files (including symlinks to them); each appears under `skipped` with its path and `not a regular file`. Both searches report files or directories they could not read under `skipped`, which contains a count and `path: reason` entries; a clean search has no `skipped` field. `search-code` reads lines up to 16 MiB instead of stopping at the previous 64 KiB scanner limit. A longer line no longer drops the whole file: matches found before that line remain listed and counted, and the file appears under `skipped`.
+
+`search-code` stores at most 8 MiB of match and context text per search and at most 1 MiB per stored line. A cut line is a prefix ending in `…[truncated]`; a match that would cross the total budget keeps its location, uses that marker instead of content and omits context. Either case sets `content_truncated: true`, distinct from `truncated: true` for the `--max-results` count cap, and `total_matches` remains exact.
 
 ### File Operations
 
