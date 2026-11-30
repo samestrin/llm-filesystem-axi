@@ -87,9 +87,10 @@ func largeWriteFileCmd() *cobra.Command {
 				if result.Backup != "" {
 					msg += fmt.Sprintf("\nBackup: %s", result.Backup)
 				}
-				// TEXT prints neither in_place nor message, so without this a
-				// reader could not tell the write was not atomic, or why.
-				if result.InPlace {
+				// Text has no structured message field, so include every
+				// non-default message: an in-place or unlocked write must not
+				// look like an ordinary atomic write.
+				if result.Message != "File written successfully" {
 					msg += "\n" + result.Message
 				}
 				return msg

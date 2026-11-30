@@ -227,7 +227,11 @@ func LargeWriteFile(opts LargeWriteFileOptions) (*WriteFileResult, error) {
 	unlockAppend := func() {}
 	appendLockNote := ""
 	if opts.Append {
-		unlockAppend, appendLockNote = lockAppend(normalizedPath)
+		lockPath := normalizedPath
+		if resolved, resolveErr := ResolvePath(normalizedPath); resolveErr == nil {
+			lockPath = resolved
+		}
+		unlockAppend, appendLockNote = lockAppend(lockPath)
 		defer unlockAppend()
 	}
 
