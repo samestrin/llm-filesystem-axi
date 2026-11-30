@@ -43,7 +43,7 @@ Every command takes `--help`. Run `llm-filesystem` with no arguments to see the 
 
 `edit-block`, `safe-edit`, `edit-blocks` and `edit-multiple-blocks` require their old text to match exactly once by default. Use `--replace-all` to replace every occurrence; without it, an ambiguous match refuses the edit. For example: `llm-filesystem edit-block --path file.txt --old "foo" --new "bar" --replace-all`.
 
-`search-and-replace` lists every matched file it leaves unchanged under `skipped`, with a path and reason; if all matched files are skipped, it exits `1`.
+`search-and-replace` does not open FIFOs, sockets, devices or other non-regular files (including symlinks to them); each is listed under `skipped` with its path and `not a regular file`. Files and directories it cannot read are also listed there with their path and reason, while binary files remain silent policy skips. Every matched file it leaves unchanged is listed under `skipped`; if all matched files are skipped, it exits `1`.
 
 **Directories**
 
@@ -59,7 +59,9 @@ Every command takes `--help`. Run `llm-filesystem` with no arguments to see the 
 | `search-files` | Find files by name or glob |
 | `search-code` | Search file contents by pattern, with optional context lines |
 
-Search totals are exact: `--max-results` caps the list, not the count. Use `--max-results -1` for no limit; `0` selects the default of 1000. A capped search adds `shown`, `truncated: true` and a next-step hint naming `--max-results` (the `help[]` block in TOON, `next_steps` in JSON); an uncapped one carries none of those. Both searches report unreadable files or directories under `skipped`, with a count and `path: reason` entries; a clean search has no `skipped` field. `search-code` reads lines up to 16 MiB. If a line is longer, matches before it remain listed and counted and the file appears under `skipped`, rather than the whole file disappearing.
+Search totals are exact: `--max-results` caps the list, not the count. Use `--max-results -1` for no limit; `0` selects the default of 1000. A capped search adds `shown`, `truncated: true` and a next-step hint naming `--max-results` (the `help[]` block in TOON, `next_steps` in JSON); an uncapped one carries none of those. `search-code` does not open FIFOs, sockets, devices or other non-regular files (including symlinks to them); each appears under `skipped` with its path and `not a regular file`. Both searches report unreadable files or directories under `skipped`, with a count and `path: reason` entries; a clean search has no `skipped` field. `search-code` reads lines up to 16 MiB. If a line is longer, matches before it remain listed and counted and the file appears under `skipped`, rather than the whole file disappearing.
+
+`search-code` stores at most 8 MiB of match and context text per search and at most 1 MiB per stored line. Cut lines end in `…[truncated]`; a match that would cross the total budget keeps its location, uses that marker instead of content and omits context. Either case sets `content_truncated: true`, separate from `truncated: true` for the result-count cap, without changing the exact `total_matches`.
 
 **Moving and deleting**
 
