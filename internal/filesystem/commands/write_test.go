@@ -3,9 +3,43 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+// large-write-file returned the no-lock warning in Message, but text output
+// printed Message only for in-place writes. A successful unlocked append thus
+// looked fully serialized to a human; the warning must appear exactly once.
+func TestLargeWriteFileTextReportsAppendLockFailure(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires directory permissions to deny the lock open")
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "log")
+	if err := os.WriteFile(p, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o333); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	stdout, _, code := runCLI(t, "large-write-file", "--path", p, "--content", "new\n", "--append", "--format", "text")
+	if code > 0 {
+		t.Fatalf("large-write-file exited %d\n%s", code, stdout)
+	}
+	if got := strings.Count(stdout, "append lock not taken"); got != 1 {
+		t.Errorf("text output contains the lock warning %d times, want 1\n%s", got, stdout)
+	}
+	content, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "old\nnew\n" {
+		t.Errorf("file content = %q, want both writes", content)
+	}
+}
 
 // TD #39: create-directory on a directory that already existed reported
 // "Created directory" and created: true, claiming work that never happened.
