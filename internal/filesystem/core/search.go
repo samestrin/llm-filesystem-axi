@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // FileSearchResult represents a found file
@@ -232,6 +233,11 @@ type SearchCodeResult struct {
 	TotalMatches int  `json:"total_matches"`
 	Shown        int  `json:"shown,omitempty"`
 	Truncated    bool `json:"truncated,omitempty"`
+	// ContentTruncated reports that a stored match line was cut to keep the
+	// stored Content and context within maxMatchContentBytes (epic 19 T3). It
+	// is distinct from Truncated, which reports the match-count cap: here
+	// total_matches stays exact, but a line is never presented as whole.
+	ContentTruncated bool `json:"content_truncated,omitempty"`
 	// Skipped lists the files and directories the search could not read; nil
 	// when it read everything.
 	Skipped *SkipReport `json:"skipped,omitempty"`
@@ -300,6 +306,7 @@ func SearchCode(opts SearchCodeOptions) (*SearchCodeResult, error) {
 	// Empty, not nil: no match renders as matches[0]: / [], not null.
 	matches := []CodeMatch{}
 	totalMatches, totalFiles := 0, 0
+	mem := &matchMemory{}
 	var skipped SkipReport
 
 	walkFn := func(filePath string, info os.FileInfo, err error) error {
@@ -357,7 +364,7 @@ func SearchCode(opts SearchCodeOptions) (*SearchCodeResult, error) {
 		// A file searchInFile could not finish still returns the matches it
 		// found before the error; they are kept and counted, and the file is
 		// listed under skipped for the part it never read.
-		fileMatches, count, err := searchInFile(filePath, searchFn, opts.ContextLines, maxResults-len(matches))
+		fileMatches, count, err := searchInFile(filePath, searchFn, opts.ContextLines, maxResults-len(matches), mem)
 		if err != nil {
 			skipped.add(filePath, err)
 		}
@@ -379,12 +386,13 @@ func SearchCode(opts SearchCodeOptions) (*SearchCodeResult, error) {
 	}
 
 	result := &SearchCodeResult{
-		Pattern:      opts.Pattern,
-		Path:         normalizedPath,
-		Matches:      matches,
-		TotalFiles:   totalFiles,
-		TotalMatches: totalMatches,
-		Skipped:      skipped.report(),
+		Pattern:          opts.Pattern,
+		Path:             normalizedPath,
+		Matches:          matches,
+		TotalFiles:       totalFiles,
+		TotalMatches:     totalMatches,
+		ContentTruncated: mem.truncated,
+		Skipped:          skipped.report(),
 	}
 	if totalMatches > len(matches) {
 		result.Shown = len(matches)
@@ -399,11 +407,75 @@ func SearchCode(opts SearchCodeOptions) (*SearchCodeResult, error) {
 // (epic 14 T3, board decision 2026-11-26).
 const maxSearchLine = 16 << 20
 
+// maxMatchContentBytes bounds the total bytes of stored match Content and
+// context a single search keeps in memory. The match-count cap alone does not
+// bound memory: up to 1000 stored matches could each carry a 16 MiB line, twice
+// with --context — about 16 GB worst case. The byte budget, not the count cap,
+// is what stops that (epic 19 T3).
+const maxMatchContentBytes = 8 << 20 // 8 MiB
+
+// maxStoredLineBytes is the longest line a match stores whole, in Content or a
+// context line. A longer line is cut to this length and marked, so a near-cap
+// line is never retained verbatim while a match's own text survives for any
+// ordinary line.
+const maxStoredLineBytes = 1 << 20 // 1 MiB
+
+// matchTruncationMarker is appended to a stored line that was cut, so a
+// shortened line is visibly incomplete rather than silently whole.
+const matchTruncationMarker = "…[truncated]"
+
+// matchMemory tracks how many bytes of stored match Content and context a
+// search has kept, enforcing the per-line cap and the total byte budget.
+type matchMemory struct {
+	used      int
+	truncated bool
+}
+
+// line fits one stored line to the per-line cap. A longer line is cut at a rune
+// boundary and marked, so the cut never splits a UTF-8 sequence.
+func (m *matchMemory) line(s string) string {
+	if len(s) <= maxStoredLineBytes {
+		return s
+	}
+	m.truncated = true
+	return cutToBytes(s, maxStoredLineBytes) + matchTruncationMarker
+}
+
+// store returns the match to retain, enforcing the total budget. The location
+// (File, Line) is always kept so the match is still listed and counted; once
+// maxMatchContentBytes is reached, the Content and context bytes are dropped.
+func (m *matchMemory) store(match CodeMatch) CodeMatch {
+	cost := len(match.Content)
+	for _, c := range match.Context {
+		cost += len(c)
+	}
+	if m.used+cost > maxMatchContentBytes {
+		m.truncated = true
+		match.Content = ""
+		match.Context = nil
+		return match
+	}
+	m.used += cost
+	return match
+}
+
+// cutToBytes returns the longest prefix of s of at most n bytes that ends on a
+// rune boundary, so slicing it never splits a UTF-8 sequence.
+func cutToBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
 // searchInFile returns at most keep matches and the count of every match in the
 // file. Matches past keep are counted but never built, so a search past its cap
 // costs a scan, not memory. On a read error, including a line over
 // maxSearchLine, it returns the matches found before it along with the error.
-func searchInFile(filePath string, matchFn func(string) bool, contextLines int, keep int) ([]CodeMatch, int, error) {
+func searchInFile(filePath string, matchFn func(string) bool, contextLines int, keep int, mem *matchMemory) ([]CodeMatch, int, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, 0, err
@@ -444,15 +516,16 @@ func searchInFile(filePath string, matchFn func(string) bool, contextLines int, 
 			}
 			start := max(0, i-contextLines)
 			end := min(len(lines), i+contextLines+1)
+			content := mem.line(line)
 			context := make([]string, 0, end-start)
 			for j := start; j < end; j++ {
-				context = append(context, lines[j])
+				context = append(context, mem.line(lines[j]))
 			}
-			matches = append(matches, CodeMatch{
+			matches = append(matches, mem.store(CodeMatch{
 				Line:    i + 1,
-				Content: line,
+				Content: content,
 				Context: context,
-			})
+			}))
 		}
 		if err != nil {
 			return matches, count, err
@@ -466,10 +539,10 @@ func searchInFile(filePath string, matchFn func(string) bool, contextLines int, 
 			}
 			count++
 			if len(matches) < keep {
-				matches = append(matches, CodeMatch{
+				matches = append(matches, mem.store(CodeMatch{
 					Line:    lineNum,
-					Content: line,
-				})
+					Content: mem.line(line),
+				}))
 			}
 		}
 		if err := scanErr(); err != nil {

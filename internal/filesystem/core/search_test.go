@@ -502,3 +502,98 @@ func TestSearchCodeReadsALineOfExactlyTheCap(t *testing.T) {
 		t.Errorf("total %d, skipped %+v; want the 16 MiB line read", res.TotalMatches, res.Skipped)
 	}
 }
+
+// storedMatchContentBytes sums the bytes a search actually retained in match
+// Content and context, the quantity maxMatchContentBytes bounds.
+func storedMatchContentBytes(matches []CodeMatch) int {
+	n := 0
+	for _, m := range matches {
+		n += len(m.Content)
+		for _, c := range m.Context {
+			n += len(c)
+		}
+	}
+	return n
+}
+
+// Epic 19 T3, the per-line half. A stored line past maxStoredLineBytes is cut
+// with a visible marker rather than kept whole, so a trimmed line is never
+// presented as complete. total_matches is unchanged — the match was still found
+// and counted — and the cut is reported by content_truncated, distinct from the
+// match-count Truncated field.
+func TestSearchCodeTruncatesAStoredLinePastThePerLineCap(t *testing.T) {
+	dir := t.TempDir()
+	line := "needle" + strings.Repeat("z", maxStoredLineBytes+100)
+	if err := os.WriteFile(filepath.Join(dir, "big.txt"), []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := SearchCode(SearchCodeOptions{Path: dir, Pattern: "needle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TotalMatches != 1 || len(res.Matches) != 1 {
+		t.Fatalf("total %d, stored %d; want 1, 1", res.TotalMatches, len(res.Matches))
+	}
+	want := cutToBytes(line, maxStoredLineBytes) + matchTruncationMarker
+	if got := res.Matches[0].Content; got != want {
+		t.Errorf("stored content is not the marked prefix (got %d bytes, want %d)", len(got), len(want))
+	}
+	if !res.ContentTruncated {
+		t.Error("a cut line was not reported via content_truncated")
+	}
+	// The match-count markers are untouched: one match, fully stored, is not a
+	// capped count.
+	if res.Truncated || res.Shown != 0 {
+		t.Errorf("content cut leaked into the count markers: truncated %v, shown %d", res.Truncated, res.Shown)
+	}
+}
+
+// Epic 19 T3, the budget half and the task's "done when". Many matches with
+// context on large-ish lines would retain ~39 MB without a byte budget; the
+// search must stay under maxMatchContentBytes, report the cut, and still count
+// every match exactly.
+func TestSearchCodeBoundsStoredContentToTheBudget(t *testing.T) {
+	dir := t.TempDir()
+	// ~10 KB per line, under the per-line cap so the budget, not the per-line
+	// cut, is what engages.
+	line := strings.Repeat("x", 5<<10) + "needle" + strings.Repeat("y", 5<<10)
+	var body strings.Builder
+	for i := 0; i < 500; i++ {
+		body.WriteString(line)
+		body.WriteByte('\n')
+	}
+	if err := os.WriteFile(filepath.Join(dir, "big.txt"), []byte(body.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := SearchCode(SearchCodeOptions{Path: dir, Pattern: "needle", ContextLines: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TotalMatches != 500 || len(res.Matches) != 500 {
+		t.Fatalf("total %d, stored %d; want the exact 500", res.TotalMatches, len(res.Matches))
+	}
+	if got := storedMatchContentBytes(res.Matches); got > maxMatchContentBytes {
+		t.Errorf("stored %d bytes of content, past the %d budget", got, maxMatchContentBytes)
+	}
+	if !res.ContentTruncated {
+		t.Error("content past the budget was not reported via content_truncated")
+	}
+	// The count cap did not cut (500 is under the default 1000), so its markers
+	// stay clear while the content cut is set: the two are distinct.
+	if res.Truncated || res.Shown != 0 {
+		t.Errorf("content cut leaked into the count markers: truncated %v, shown %d", res.Truncated, res.Shown)
+	}
+	// The budget must actually have engaged: a later match's content is emptied
+	// once the bytes are spent, while its location is still listed.
+	emptied := 0
+	for _, m := range res.Matches {
+		if m.Content == "" && m.Context == nil {
+			emptied++
+		}
+	}
+	if emptied == 0 {
+		t.Error("the budget never emptied a match's content; the bound did not engage")
+	}
+}
