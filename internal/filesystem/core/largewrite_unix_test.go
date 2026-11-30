@@ -3,12 +3,68 @@
 package core
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
 )
+
+// Concurrent --append calls each read the old file and rename their combined
+// bytes over it. Without one lock held from before the stat through the rename,
+// later writers discard earlier appends; a new target makes the same race
+// visible because every writer can take the not-yet-existing branch (EST-9870).
+func TestLargeWriteFileConcurrentAppendsKeepEveryLine(t *testing.T) {
+	for _, existing := range []bool{true, false} {
+		name := "new file"
+		if existing {
+			name = "existing file"
+		}
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "log")
+			if existing {
+				if err := os.WriteFile(p, []byte("existing\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			const writers = 32
+			lines := make([]string, writers)
+			errs := make([]error, writers)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for i := 0; i < writers; i++ {
+				lines[i] = fmt.Sprintf("append-%02d:%s\n", i, strings.Repeat("x", 256*1024))
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					<-start
+					_, errs[i] = LargeWriteFile(LargeWriteFileOptions{Path: p, Content: lines[i], Append: true})
+				}(i)
+			}
+			close(start)
+			wg.Wait()
+
+			for i, err := range errs {
+				if err != nil {
+					t.Fatalf("writer %d failed: %v", i, err)
+				}
+			}
+			content, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, line := range lines {
+				if !strings.Contains(string(content), line) {
+					t.Errorf("writer %d's line is missing from the %d-byte result", i, len(content))
+				}
+			}
+		})
+	}
+}
 
 // A new file is created as the shell would create it, 0666 &^ umask, not with
 // os.CreateTemp's 0600 that a rename would otherwise carry into place. The
