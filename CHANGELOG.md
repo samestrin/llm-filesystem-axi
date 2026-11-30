@@ -23,6 +23,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The editing-commands table now shows the default form.** The four
+  replacement examples in `docs/llm-filesystem-commands.md` ended in
+  `--replace-all`, which read as required; they now show the default form that
+  refuses an ambiguous match, leaving `--replace-all` to the paragraph below
+  the table that introduces it as the opt-in.
 - **Searches and replacement skip non-regular files and bound match content.**
   `search-code` and `search-and-replace` list FIFOs, sockets, devices and other
   non-regular files under `skipped` with the reason `not a regular file`;
