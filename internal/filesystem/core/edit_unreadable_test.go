@@ -1,6 +1,8 @@
 package core
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +119,48 @@ func TestSearchAndReplaceListsAnUnopenableFileUnderSkipped(t *testing.T) {
 	entry, found := skipEntryFor(res.Skipped, gone)
 	if !found || !strings.Contains(entry.Reason, "no such file or directory") {
 		t.Errorf("skipped does not list the dangling symlink with its open error: %+v", res.Skipped)
+	}
+}
+
+// The os.ReadFile branch is the third silent drop in f048dffc. It is defense
+// in depth: isBinaryFile has already opened the file and read its first 512
+// bytes, so no real filesystem fails the whole-file read but not that one.
+// The readReplaceFile seam (like writeTempFile's) fails exactly that read,
+// deterministically and as root too. The failed file must be listed under
+// skipped with the reason, and its matches must not be counted.
+func TestSearchAndReplaceListsAReadFailureUnderSkipped(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.txt"), filepath.Join(dir, "b.txt")
+	for _, p := range []string{a, b} {
+		if err := os.WriteFile(p, []byte("foo foo\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	orig := readReplaceFile
+	readReplaceFile = func(path string) ([]byte, error) {
+		if path == b {
+			return nil, &fs.PathError{Op: "read", Path: path, Err: errors.New("input/output error")}
+		}
+		return orig(path)
+	}
+	t.Cleanup(func() { readReplaceFile = orig })
+
+	res, err := SearchAndReplace(SearchReplaceOptions{Path: dir, Pattern: "foo", Replacement: "bar"})
+	if err != nil {
+		t.Fatalf("SearchAndReplace: %v", err)
+	}
+	if got, _ := os.ReadFile(a); string(got) != "bar bar\n" {
+		t.Errorf("a.txt = %q, want the replacement", got)
+	}
+	if got, _ := os.ReadFile(b); string(got) != "foo foo\n" {
+		t.Errorf("b.txt = %q, want it unchanged", got)
+	}
+	if res.FilesModified != 1 || res.TotalChanges != 2 {
+		t.Errorf("files_modified=%d total_changes=%d, want 1 and 2 (a.txt only)", res.FilesModified, res.TotalChanges)
+	}
+	entry, found := skipEntryFor(res.Skipped, b)
+	if len(res.Skipped) != 1 || !found || entry.Reason != "read: input/output error" {
+		t.Errorf("skipped = %+v, want b.txt with the read error", res.Skipped)
 	}
 }
 

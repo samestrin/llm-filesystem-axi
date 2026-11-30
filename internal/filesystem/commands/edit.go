@@ -393,8 +393,10 @@ func searchAndReplaceCmd() *cobra.Command {
 				return msg
 			})
 
-			// Files matched and none was written: the replacement did not
-			// happen, whatever was printed above (epic 16 T1).
+			// Nothing written and something skipped — a matched file it would
+			// not write (epic 16 T1) or an entry it could not even read
+			// (f048dffc): the replacement did not happen, or cannot be claimed
+			// over a tree it could not fully read, whatever was printed above.
 			if result.FilesModified == 0 && len(result.Skipped) > 0 {
 				exitFunc(int(goaxi.ExitError))
 				return

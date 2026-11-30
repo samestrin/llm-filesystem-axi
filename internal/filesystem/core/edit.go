@@ -91,6 +91,10 @@ var (
 	// syncInPlaceFile is the in-place write's fsync, separate so a test can
 	// fail it after the file has been truncated and rewritten.
 	syncInPlaceFile = func(f *os.File) error { return f.Sync() }
+	// readReplaceFile is the replace walk's whole-file read, a variable so a
+	// test can fail it after isBinaryFile has already read the first 512
+	// bytes: no real filesystem fails the second read but not the first.
+	readReplaceFile = os.ReadFile
 	// writeInPlace reports whether it truncated the file before failing.
 	writeInPlace = func(path string, data []byte) (truncated bool, err error) {
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
@@ -621,10 +625,13 @@ type SearchReplaceResult struct {
 	TotalChanges  int          `json:"total_changes"`
 	Results       []EditResult `json:"results"`
 	DryRun        bool         `json:"dry_run,omitempty"`
-	// Skipped lists every file the pattern matched that was not written: a
-	// hard link under AllowedDirs, or a write that failed. Each was dropped
-	// with no trace, so "1 file modified" read as every match replaced (epic
-	// 16 T1). It is nil when nothing was skipped.
+	// Skipped lists every file the pattern matched that was not written (a
+	// hard link under AllowedDirs, or a write that failed — epic 16 T1), and
+	// every entry the walk could not read: a walk error, a file isBinaryFile
+	// could not open or read, or a file os.ReadFile could not read (f048dffc).
+	// Each was dropped with no trace, so "1 file modified" read as every match
+	// replaced. A binary file is a policy skip and is not listed. It is nil
+	// when nothing was skipped.
 	Skipped []SkippedFile `json:"skipped,omitempty"`
 }
 
@@ -675,6 +682,11 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 
 	walkFn := func(filePath string, info os.FileInfo, err error) error {
 		if err != nil {
+			// Walk passes the error for an entry it could not lstat or a
+			// directory it could not list, then carries on past it. Swallowing
+			// it made a replace over a tree it could not fully read report its
+			// changes as if it had covered everything (f048dffc).
+			skipped = append(skipped, SkippedFile{Path: filePath, Reason: skipReason(err)})
 			return nil
 		}
 		// Repository metadata is not the caller's text: a replace across a
@@ -701,14 +713,22 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 			}
 		}
 
-		// Skip binary files, and files it cannot open, as before
-		if binary, err := isBinaryFile(filePath); binary || err != nil {
+		// A binary file is a silent policy skip; a file it cannot open or read
+		// is listed, not dropped (f048dffc).
+		binary, err := isBinaryFile(filePath)
+		if err != nil {
+			skipped = append(skipped, SkippedFile{Path: filePath, Reason: skipReason(err)})
+			return nil
+		}
+		if binary {
 			return nil
 		}
 
-		// Read file
-		content, err := os.ReadFile(filePath)
+		// Read file. A read failure is listed too: it was the third silent
+		// drop in f048dffc.
+		content, err := readReplaceFile(filePath)
 		if err != nil {
+			skipped = append(skipped, SkippedFile{Path: filePath, Reason: skipReason(err)})
 			return nil
 		}
 
