@@ -423,6 +423,40 @@ func TestSearchReportsWhatItSkipped(t *testing.T) {
 	}
 }
 
+// skippedHint samples at most maxPlannedPaths paths, so a search that could not
+// read more than that must say how many it left out, or 105 unreadable entries
+// read as 100 (epic 19 T4). Dangling links fail the open with no chmod, so this
+// also runs as root -- the same fixture TestCompressFilesHelpCountsFailuresBeyondTheSample
+// uses for compress.
+func TestSearchHelpCountsSkippedBeyondTheSample(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 105; i++ {
+		if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, fmt.Sprintf("missing%d.txt", i))); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+
+	out, _, code := runCLI(t, "search-code", "--path", dir, "--pattern", "needle", "--format", "text")
+
+	if code != int(goaxi.ExitOK) && code != -1 {
+		t.Fatalf("exit = %d\n%s", code, out)
+	}
+	const prefix = "  - Not read (105): "
+	var line string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, prefix) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		t.Fatalf("no help line names the 105 skipped entries:\n%s", out)
+	}
+	if !strings.HasSuffix(line, "; and 5 more") {
+		t.Errorf("help line does not end with the 5 entries beyond the sample; got %q", line)
+	}
+}
+
 // The other half: a search that read everything carries no skipped field, no
 // help line and no text note, in any format.
 func TestSearchCleanTreeHasNoSkippedMarker(t *testing.T) {
