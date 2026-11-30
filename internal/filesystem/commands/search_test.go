@@ -443,3 +443,32 @@ func TestSearchCleanTreeHasNoSkippedMarker(t *testing.T) {
 		}
 	}
 }
+
+// Epic 19 T3 at the CLI, text format. When the byte budget drops a match's
+// content, the line must not render as a bare "path:line: " that an agent reads
+// as a match on a blank line. The stored marker stands in for the dropped bytes
+// so the drop is visible in every format.
+func TestSearchCodeTextMarksBudgetDroppedContent(t *testing.T) {
+	dir := t.TempDir()
+	// ~10 KB lines, under the per-line cap so the budget (not the per-line cut)
+	// is what drops content; 400 matches with context exceed the 8 MiB budget.
+	line := strings.Repeat("x", 5<<10) + "needle" + strings.Repeat("y", 5<<10)
+	var body strings.Builder
+	for i := 0; i < 400; i++ {
+		body.WriteString(line)
+		body.WriteByte('\n')
+	}
+	if err := os.WriteFile(filepath.Join(dir, "big.txt"), []byte(body.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, code := runCLI(t, "search-code", "--path", dir, "--pattern", "needle", "--context", "3", "--format", "text")
+	if code != int(goaxi.ExitOK) && code != -1 {
+		t.Fatalf("exit = %d\n%s", code, out)
+	}
+	// A dropped line's text carries the visible marker; before the fix it was
+	// empty "path:line: " text, indistinguishable from a blank-line match.
+	if !strings.Contains(out, "…[truncated]") {
+		t.Errorf("text output does not mark budget-dropped content:\n%s", firstLines(out, 6))
+	}
+}

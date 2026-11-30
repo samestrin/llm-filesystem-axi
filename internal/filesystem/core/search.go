@@ -451,7 +451,10 @@ func (m *matchMemory) store(match CodeMatch) CodeMatch {
 	}
 	if m.used+cost > maxMatchContentBytes {
 		m.truncated = true
-		match.Content = ""
+		// The location is kept so the match is still listed and counted, and
+		// the marker stands in for the dropped bytes so the empty line is
+		// never mistaken for a match on a genuinely blank line.
+		match.Content = matchTruncationMarker
 		match.Context = nil
 		return match
 	}
@@ -460,11 +463,10 @@ func (m *matchMemory) store(match CodeMatch) CodeMatch {
 }
 
 // cutToBytes returns the longest prefix of s of at most n bytes that ends on a
-// rune boundary, so slicing it never splits a UTF-8 sequence.
+// rune boundary, so slicing it never splits a UTF-8 sequence. Callers guarantee
+// len(s) > n: the per-line cap calls it only past the cap, and any shorter
+// string is returned whole by m.line before it reaches here.
 func cutToBytes(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
