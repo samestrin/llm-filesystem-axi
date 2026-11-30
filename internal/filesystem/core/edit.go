@@ -713,6 +713,17 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 			}
 		}
 
+		// Resolve symlinks and skip anything that is not a regular file: a FIFO
+		// blocks os.Open until a writer connects, so opening one hangs a replace
+		// over a tree that holds it (epic 19 T2); it is listed, not dropped. A
+		// directory symlink keeps the walk's silent policy.
+		if skip, reason := skipNonRegular(filePath, info); skip {
+			if reason != "" {
+				skipped = append(skipped, SkippedFile{Path: filePath, Reason: reason})
+			}
+			return nil
+		}
+
 		// A binary file is a silent policy skip; a file it cannot open or read
 		// is listed, not dropped (f048dffc).
 		binary, err := isBinaryFile(filePath)

@@ -340,12 +340,15 @@ func SearchCode(opts SearchCodeOptions) (*SearchCodeResult, error) {
 			}
 		}
 
-		// Walk does not follow a symlink to a directory. Opening one fails to
-		// read, and that is the walk's policy, not a file it could not read.
-		if info.Mode()&os.ModeSymlink != 0 {
-			if target, statErr := os.Stat(filePath); statErr == nil && target.IsDir() {
-				return nil
+		// Resolve symlinks and skip anything that is not a regular file. A FIFO
+		// blocks os.Open until a writer connects, so opening one hangs a search
+		// over a tree that holds it (epic 19 T2); it is listed, not dropped. A
+		// directory symlink keeps the walk's silent policy.
+		if skip, reason := skipNonRegular(filePath, info); skip {
+			if reason != "" {
+				skipped.add(filePath, errors.New(reason))
 			}
+			return nil
 		}
 
 		// Skip binary files (simple heuristic)
@@ -553,6 +556,36 @@ func searchInFile(filePath string, matchFn func(string) bool, contextLines int, 
 	}
 
 	return matches, count, nil
+}
+
+// skipNonRegular reports whether path is not a regular file a search may open,
+// after resolving symlinks, and the reason to list it under skipped ("" means
+// skip silently). Opening a FIFO blocks os.Open until a writer connects, so a
+// search over a tree holding one hung (epic 19 T2); a FIFO, a socket or a
+// device is listed as "not a regular file", not dropped. A symlink is resolved
+// first: to a regular file it is opened as before, to a directory it keeps the
+// walk's silent policy (Walk never follows one, and opening one fails to read,
+// so it is not a file the search could not read), and to any other non-regular
+// file it is listed. A dangling symlink cannot be resolved, so it is left to
+// isBinaryFile, whose open error is the honest reason.
+func skipNonRegular(path string, info os.FileInfo) (skip bool, reason string) {
+	if info.Mode().IsRegular() {
+		return false, ""
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return true, "not a regular file"
+	}
+	target, err := os.Stat(path)
+	if err != nil {
+		return false, "" // dangling symlink: isBinaryFile lists its open error
+	}
+	if target.IsDir() {
+		return true, "" // walk's silent policy on a directory symlink
+	}
+	if target.Mode().IsRegular() {
+		return false, ""
+	}
+	return true, "not a regular file"
 }
 
 // isBinaryFile reports whether path looks binary. A file it cannot open or read
