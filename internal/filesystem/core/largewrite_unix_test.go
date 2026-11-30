@@ -88,6 +88,17 @@ func TestLargeWriteFileCreatesANewFileUnderTheUmask(t *testing.T) {
 	}
 }
 
+// An append whose parent directory cannot be opened must disclose that no
+// advisory lock was taken; continuing with an empty note would silently race.
+func TestLockAppendFailureIsReported(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "missing", "child")
+	unlock, note := lockAppend(p)
+	defer unlock()
+	if !strings.Contains(note, "append lock not taken") {
+		t.Errorf("lock failure note = %q, want the missing lock disclosed", note)
+	}
+}
+
 // Linux answers from /proc/self/status, so the set-and-restore fallback that
 // macOS uses would otherwise run in no Linux test. Both must report the umask
 // in force and leave it in force.

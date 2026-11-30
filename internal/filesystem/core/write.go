@@ -224,6 +224,13 @@ func LargeWriteFile(opts LargeWriteFileOptions) (*WriteFileResult, error) {
 		}
 	}
 
+	unlockAppend := func() {}
+	appendLockNote := ""
+	if opts.Append {
+		unlockAppend, appendLockNote = lockAppend(normalizedPath)
+		defer unlockAppend()
+	}
+
 	// An existing file keeps its mode; a new one gets what os.Create would
 	// have given it. The fixed path+".tmp" this wrote through made every
 	// overwrite 0644 and let two writers to one path collide (EST-8806).
@@ -288,6 +295,7 @@ func LargeWriteFile(opts LargeWriteFileOptions) (*WriteFileResult, error) {
 		result.InPlace = true
 		result.Message += inPlaceNote(inPlace)
 	}
+	result.Message += appendLockNote
 	return result, nil
 }
 
