@@ -97,7 +97,7 @@ Search totals are exact for the input the search could read. `--max-results` (de
 
 `search-code` does not open FIFOs, sockets, devices or other non-regular files (including symlinks to them); each appears under `skipped` with its path and `not a regular file`. Both searches report files or directories they could not read under `skipped`, which contains a count and `path: reason` entries; a clean search has no `skipped` field. `search-code` reads lines up to 16 MiB instead of stopping at the previous 64 KiB scanner limit. A longer line no longer drops the whole file: matches found before that line remain listed and counted, and the file appears under `skipped`.
 
-`search-code` stores at most 8 MiB of match and context text per search and at most 1 MiB per stored line. A cut line is a prefix ending in `…[truncated]`; a match that would cross the total budget keeps its location, uses that marker instead of content and omits context. Either case sets `content_truncated: true`, distinct from `truncated: true` for the `--max-results` count cap, and `total_matches` remains exact.
+`search-code` stores at most 8 MiB of match and context text per search and at most 1 MiB per stored line. A cut line is a prefix ending in `…[truncated]`; a match that would cross the total budget keeps its location, uses that marker instead of content and omits context. Either case sets `content_truncated: true` (in `--format text`, a `content truncated` note in the header line), distinct from `truncated: true` for the `--max-results` count cap, and `total_matches` remains exact.
 
 ### File Operations
 
