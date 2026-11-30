@@ -148,8 +148,9 @@ func searchCodeCmd() *cobra.Command {
 				},
 				func() string {
 					var sb strings.Builder
-					sb.WriteString(fmt.Sprintf("Found %d matches in %d files for '%s'%s%s\n\n",
-						result.TotalMatches, result.TotalFiles, result.Pattern, showing(result.Truncated, result.Shown), skippedNote(result.Skipped)))
+					sb.WriteString(fmt.Sprintf("Found %d matches in %d files for '%s'%s%s%s\n\n",
+						result.TotalMatches, result.TotalFiles, result.Pattern, showing(result.Truncated, result.Shown),
+						contentCutNote(result.ContentTruncated), skippedNote(result.Skipped)))
 					for _, m := range result.Matches {
 						sb.WriteString(fmt.Sprintf("%s:%d: %s\n", m.File, m.Line, m.Content))
 						if len(m.Context) > 0 {
@@ -192,6 +193,16 @@ func showing(truncated bool, shown int) string {
 		return ""
 	}
 	return fmt.Sprintf(" (showing %d)", shown)
+}
+
+// contentCutNote is the text-format counterpart of content_truncated. Without
+// it a line cut at the per-line cap, or replaced by the marker once the match
+// budget ran out, sat under a header that read like a whole result.
+func contentCutNote(cut bool) string {
+	if !cut {
+		return ""
+	}
+	return " (content truncated: lines ending in …[truncated] are not whole)"
 }
 
 // skippedHint is the help line for what a search could not read, in the form

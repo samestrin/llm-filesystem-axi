@@ -29,7 +29,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   replacement also lists unreadable files and directories there instead of
   silently omitting them. `search-code` stores at most 8 MiB of match and
   context text and 1 MiB per line, marking cuts with `…[truncated]` and
-  `content_truncated: true` while keeping match totals exact.
+  `content_truncated: true` while keeping match totals exact; the text format
+  says so in its header line.
 - **`large-write-file --backup --append` now makes and reports the backup.**
   Appending used to skip the requested backup and report none; it now saves the
   existing bytes and returns their path in `backup`. A backup that cannot be

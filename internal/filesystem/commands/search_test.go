@@ -506,3 +506,47 @@ func TestSearchCodeTextMarksBudgetDroppedContent(t *testing.T) {
 		t.Errorf("text output does not mark budget-dropped content:\n%s", firstLines(out, 6))
 	}
 }
+
+// Epic 19 fix F1. content_truncated reached TOON and JSON only, so the text
+// header of a search whose stored lines were cut read like any whole result:
+// a 1 MiB-cut line looks like a normal match, and a budget-dropped match shows
+// only the marker with no sign the budget was hit. The header must say so, the
+// way showing() reports the count cap, and a search with nothing cut must not.
+func TestSearchCodeTextHeaderReportsContentTruncated(t *testing.T) {
+	longLine := t.TempDir()
+	if err := os.WriteFile(filepath.Join(longLine, "big.txt"), []byte(strings.Repeat("x", 2<<20)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	budget := t.TempDir()
+	line := strings.Repeat("x", 5<<10) + "needle" + strings.Repeat("y", 5<<10)
+	var body strings.Builder
+	for i := 0; i < 400; i++ {
+		body.WriteString(line)
+		body.WriteByte('\n')
+	}
+	if err := os.WriteFile(filepath.Join(budget, "big.txt"), []byte(body.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	const note = "content truncated"
+	for _, c := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"line over 1 MiB", []string{"search-code", "--path", longLine, "--pattern", "x"}, true},
+		{"8 MiB budget", []string{"search-code", "--path", budget, "--pattern", "needle", "--context", "3"}, true},
+		{"nothing cut", []string{"search-code", "--path", capFixture(t, 3), "--pattern", "needle"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out, _, code := runCLI(t, append(c.args, "--format", "text")...)
+			if code != int(goaxi.ExitOK) && code != -1 {
+				t.Fatalf("exit = %d\n%s", code, firstLines(out, 3))
+			}
+			header := firstLines(out, 1)
+			if got := strings.Contains(header, note); got != c.want {
+				t.Errorf("text header mentions %q = %v, want %v: %q", note, got, c.want, header)
+			}
+		})
+	}
+}
