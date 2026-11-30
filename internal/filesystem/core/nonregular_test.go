@@ -52,6 +52,103 @@ func TestSearchCodeSkipsAFIFO(t *testing.T) {
 	}
 }
 
+// A symlink whose target is neither a regular file nor a directory (here, a
+// FIFO) hits the final branch of skipNonRegular. Without that branch the link
+// falls through to isBinaryFile, whose os.Open on the FIFO blocks forever — the
+// same hang the plain-FIFO tests guard against. Both searches must list the
+// link itself under skipped with "not a regular file" and still search the
+// regular file beside it.
+func TestSearchCodeSkipsASymlinkToAFIFO(t *testing.T) {
+	// The FIFO lives outside the searched tree so the link is the only thing
+	// the walk sees, isolating the symlink-to-non-regular-target branch.
+	fifoDir := t.TempDir()
+	fifo := filepath.Join(fifoDir, "pipe")
+	if err := makeFIFO(fifo); err != nil {
+		t.Skip("mkfifo unavailable:", err)
+	}
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link-to-pipe")
+	if err := os.Symlink(fifo, link); err != nil {
+		t.Skip("cannot create a symlink:", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ok.txt"), []byte("needle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	type outcome struct {
+		res *SearchCodeResult
+		err error
+	}
+	ch := make(chan outcome, 1)
+	go func() {
+		res, err := SearchCode(SearchCodeOptions{Path: dir, Pattern: "needle"})
+		ch <- outcome{res, err}
+	}()
+
+	var got outcome
+	select {
+	case got = <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SearchCode did not return: opening the FIFO blocked")
+	}
+	if got.err != nil {
+		t.Fatalf("SearchCode: %v", got.err)
+	}
+	if got.res.Skipped == nil {
+		t.Fatal("the symlink to a FIFO was not listed under skipped")
+	}
+	skippedPath := link + ": not a regular file"
+	if got.res.Skipped.Count != 1 || len(got.res.Skipped.Paths) != 1 ||
+		got.res.Skipped.Paths[0] != skippedPath {
+		t.Errorf("skipped = %+v, want %q under \"not a regular file\"", got.res.Skipped, skippedPath)
+	}
+}
+
+func TestSearchAndReplaceSkipsASymlinkToAFIFO(t *testing.T) {
+	// The FIFO lives outside the searched tree so the link is the only thing
+	// the walk sees, isolating the symlink-to-non-regular-target branch.
+	fifoDir := t.TempDir()
+	fifo := filepath.Join(fifoDir, "pipe")
+	if err := makeFIFO(fifo); err != nil {
+		t.Skip("mkfifo unavailable:", err)
+	}
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link-to-pipe")
+	if err := os.Symlink(fifo, link); err != nil {
+		t.Skip("cannot create a symlink:", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ok.txt"), []byte("foo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	type outcome struct {
+		res *SearchReplaceResult
+		err error
+	}
+	ch := make(chan outcome, 1)
+	go func() {
+		res, err := SearchAndReplace(SearchReplaceOptions{Path: dir, Pattern: "foo", Replacement: "bar"})
+		ch <- outcome{res, err}
+	}()
+
+	var got outcome
+	select {
+	case got = <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SearchAndReplace did not return: opening the FIFO blocked")
+	}
+	if got.err != nil {
+		t.Fatalf("SearchAndReplace: %v", got.err)
+	}
+	entry, found := skipEntryFor(got.res.Skipped, link)
+	if !found || entry.Reason != "not a regular file" {
+		t.Errorf("skipped = %+v, want the symlink under \"not a regular file\"", got.res.Skipped)
+	}
+	if got.res.FilesModified != 1 {
+		t.Errorf("files_modified = %d, want 1 (ok.txt only)", got.res.FilesModified)
+	}
+}
+
 func TestSearchAndReplaceSkipsAFIFO(t *testing.T) {
 	dir := t.TempDir()
 	fifo := filepath.Join(dir, "pipe")
