@@ -23,6 +23,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Concurrent `large-write-file --append` calls no longer lose data.** The
+  append now holds a lock on the target's directory across the read and the
+  atomic rename, so two writers to one file serialize instead of one
+  discarding the other's bytes; when the lock cannot be taken — or the
+  platform has no advisory locks, as on Windows — the result says so instead
+  of presenting the write as an ordinary atomic one.
 - **The editing-commands table now shows the default form.** The four
   replacement examples in `docs/llm-filesystem-commands.md` ended in
   `--replace-all`, which read as required; they now show the default form that
@@ -45,14 +51,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   while writable files are still replaced. A run that skips every matched file
   exits `1` instead of reporting success.
 - **Search reports inputs it could not read and handles long lines.**
-  `--max-results -1` now means no limit for both `search-code` and
-  `search-files`, while `0` still selects the default of 1000. Both commands
-  report unreadable files or directories under `skipped`, with a count and
-  `path: reason` entries, instead of silently dropping them. `search-code`
-  reads lines up to 16 MiB rather than stopping at bufio's 64 KiB scanner
-  limit. A longer line no longer drops the file's earlier matches: they remain
-  listed and counted, and the file is reported under `skipped`. A clean search
-  has no `skipped` field.
+  `--max-results -1` now means no limit for `search-code` and `search-files`
+  (`0` still selects the default 1000), and both report unreadable files and
+  directories under `skipped` with a count and `path: reason` entries — a
+  clean search has no `skipped` field — instead of silently dropping them.
+  `search-code` reads lines up to 16 MiB instead of stopping at 64 KiB, so one
+  over-long line no longer discards the file's earlier matches: they stay
+  listed and counted while the file is reported under `skipped`.
 - **The benchmark script no longer claims llm-filesystem has no MCP server.**
   `benchmarks/benchmark.sh` said the CLI "has no MCP server" in its header and
   in the handshake benchmark's banner; since epic 09 the server
