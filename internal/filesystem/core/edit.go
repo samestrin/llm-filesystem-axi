@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -94,7 +95,14 @@ var (
 	// readReplaceFile is the replace walk's whole-file read, a variable so a
 	// test can fail it after isBinaryFile has already read the first 512
 	// bytes: no real filesystem fails the second read but not the first.
-	readReplaceFile = os.ReadFile
+	readReplaceFile = func(path string) ([]byte, error) {
+		f, err := openRegularFile(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return io.ReadAll(f)
+	}
 	// writeInPlace reports whether it truncated the file before failing.
 	writeInPlace = func(path string, data []byte) (truncated bool, err error) {
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)

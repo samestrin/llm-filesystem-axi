@@ -480,8 +480,10 @@ func cutToBytes(s string, n int) string {
 // file. Matches past keep are counted but never built, so a search past its cap
 // costs a scan, not memory. On a read error, including a line over
 // maxSearchLine, it returns the matches found before it along with the error.
+var openRegularFile = os.Open
+
 func searchInFile(filePath string, matchFn func(string) bool, contextLines int, keep int, mem *matchMemory) ([]CodeMatch, int, error) {
-	file, err := os.Open(filePath)
+	file, err := openRegularFile(filePath)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -607,7 +609,7 @@ func isBinaryFile(path string) (bool, error) {
 	}
 
 	// Quick check of file content (first 512 bytes)
-	file, err := os.Open(path)
+	file, err := openRegularFile(path)
 	if err != nil {
 		return false, err
 	}
