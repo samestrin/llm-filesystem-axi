@@ -198,6 +198,51 @@ func TestSearchDocsDescribeUnlimitedResultsAndSkippedInputs(t *testing.T) {
 	}
 }
 
+// searchReplaceExitProblems guards Epic 21 T1's exit rule: only non-regular
+// skips may leave a replace that wrote nothing at exit 0; a read or write
+// failure must keep it at 1. Each missing part is reported separately.
+func searchReplaceExitProblems(body string) []string {
+	var out []string
+	for _, want := range []string{"its only skips are non-regular files", "could not be read or written", "exits `0`", "exits `1`"} {
+		if !strings.Contains(body, want) {
+			out = append(out, "missing "+want+" from the search-and-replace exit rule")
+		}
+	}
+	return out
+}
+
+// Defends Epic 21 T1's exit rule in both docs that describe it. Without the
+// guard, the sentence could rot back to "anything skipped while nothing was
+// written exits 1" and a lone FIFO in the tree would again read as a failed
+// replace.
+func TestSearchReplaceDocsStateTheNonRegularExitRule(t *testing.T) {
+	for _, doc := range []string{
+		"../../../docs/llm-filesystem-commands.md",
+		"../../../integrations/cli/AGENTS.md",
+	} {
+		body, err := os.ReadFile(doc)
+		if err != nil {
+			t.Fatalf("reading %s: %v", doc, err)
+		}
+		for _, msg := range searchReplaceExitProblems(string(body)) {
+			t.Errorf("%s: %s", doc, msg)
+		}
+	}
+}
+
+// Proves the exit-rule guard can fail: the pre-epic-21 sentence must be
+// flagged, and the full rule must pass.
+func TestSearchReplaceExitRuleGuardFlagsStaleClaim(t *testing.T) {
+	stale := "Every matched file it leaves unchanged is listed under `skipped`; if all matched files are skipped, it exits `1`."
+	if p := searchReplaceExitProblems(stale); len(p) != 3 {
+		t.Errorf("the pre-epic-21 exit sentence produced %v, want the three missing findings", p)
+	}
+	full := "A run that modifies nothing exits `0` when its only skips are non-regular files and exits `1` when any file or directory could not be read or written."
+	if p := searchReplaceExitProblems(full); len(p) != 0 {
+		t.Errorf("the full exit rule was flagged: %v", p)
+	}
+}
+
 // Proves both doc guards can fail: the pre-T5 / pre-T4 sentences must be
 // flagged, and the full statements must pass.
 func TestDocTruthGuardsFlagStaleClaims(t *testing.T) {
