@@ -393,13 +393,18 @@ func searchAndReplaceCmd() *cobra.Command {
 				return msg
 			})
 
-			// Nothing written and something skipped — a matched file it would
-			// not write (epic 16 T1) or an entry it could not even read
-			// (f048dffc): the replacement did not happen, or cannot be claimed
-			// over a tree it could not fully read, whatever was printed above.
-			if result.FilesModified == 0 && len(result.Skipped) > 0 {
-				exitFunc(int(goaxi.ExitError))
-				return
+			// Nothing written and a regular file or directory could not be read
+			// or written (including a matched hard-link refusal) is still an
+			// error (epic 16 T1, f048dffc). Only "not a regular file" is a
+			// by-design skip: a socket, FIFO or device was never replaceable.
+			if result.FilesModified == 0 {
+				for _, skipped := range result.Skipped {
+					if skipped.Reason == "not a regular file" {
+						continue
+					}
+					exitFunc(int(goaxi.ExitError))
+					return
+				}
 			}
 		},
 	}
