@@ -53,6 +53,42 @@ func TestOpenRegularFileRejectsAFIFOWithoutBlocking(t *testing.T) {
 	}
 }
 
+// Epic 21 T2: a swap can happen after isBinaryFile too, so both later read
+// paths must use the same guarded open. Call each directly on a FIFO to prevent
+// a regression to a blocking os.Open or os.ReadFile in any of the three paths.
+func TestReadPathsRejectAFIFOWithoutBlocking(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "pipe")
+	if err := makeFIFO(fifo); err != nil {
+		t.Skip("mkfifo unavailable:", err)
+	}
+
+	tests := []struct {
+		name string
+		read func() error
+	}{
+		{"search", func() error {
+			_, _, err := searchInFile(fifo, func(string) bool { return true }, 0, 1, &matchMemory{})
+			return err
+		}},
+		{"binary check", func() error {
+			_, err := isBinaryFile(fifo)
+			return err
+		}},
+		{"replace read", func() error {
+			_, err := readReplaceFile(fifo)
+			return err
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := awaitOpenResult(t, test.read)
+			if err == nil || err.Error() != "not a regular file" {
+				t.Fatalf("error = %v, want not a regular file", err)
+			}
+		})
+	}
+}
+
 // Epic 21 T2: the walk checks a regular file, then this hook substitutes a FIFO
 // only at open time, reproducing the race without depending on scheduler timing.
 // SearchCode must report that candidate as an ordinary non-regular skip rather

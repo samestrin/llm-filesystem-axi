@@ -23,6 +23,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A file swapped for a FIFO during search or replacement can no longer hang the
+  command.** Candidates are opened without blocking and checked through the open
+  descriptor before reading; a swapped-in non-regular file is listed under
+  `skipped` with the reason `not a regular file`.
 - **Concurrent `large-write-file --append` calls no longer lose data.** The
   append now holds a lock on the target's directory across the read and the
   atomic rename, so two writers to one file serialize instead of one
