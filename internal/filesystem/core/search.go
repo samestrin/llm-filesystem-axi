@@ -476,12 +476,34 @@ func cutToBytes(s string, n int) string {
 	return s[:n]
 }
 
+var errNotRegularFile = errors.New("not a regular file")
+
+// openRegularFile closes the stat/open race left by skipNonRegular. The open
+// itself cannot wait for a FIFO writer, and Stat describes the descriptor that
+// will be read even when the path was replaced after the walk checked it.
+var openRegularFile = func(path string) (*os.File, error) {
+	file, err := openNonBlocking(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, errNotRegularFile
+	}
+	return file, nil
+}
+
 // searchInFile returns at most keep matches and the count of every match in the
 // file. Matches past keep are counted but never built, so a search past its cap
 // costs a scan, not memory. On a read error, including a line over
 // maxSearchLine, it returns the matches found before it along with the error.
 func searchInFile(filePath string, matchFn func(string) bool, contextLines int, keep int, mem *matchMemory) ([]CodeMatch, int, error) {
-	file, err := os.Open(filePath)
+	file, err := openRegularFile(filePath)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -607,7 +629,7 @@ func isBinaryFile(path string) (bool, error) {
 	}
 
 	// Quick check of file content (first 512 bytes)
-	file, err := os.Open(path)
+	file, err := openRegularFile(path)
 	if err != nil {
 		return false, err
 	}
