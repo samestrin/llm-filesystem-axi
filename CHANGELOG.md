@@ -26,11 +26,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A no-match `search-and-replace` over only non-regular files exits `0`,
   and a file swapped for a FIFO mid-run can no longer hang a search or
   replace.** Sockets, FIFOs and devices were never replaceable, so skipping
-  them no longer fails a run that wrote nothing while unreadable or unwritable
-  entries still exit `1`; read candidates are opened without blocking and
-  checked through the open descriptor, so a non-regular file swapped in after
-  the walk is listed under `skipped` as `not a regular file` instead of
-  blocking forever.
+  them no longer fails a run that wrote nothing, and unreadable or unwritable
+  entries still exit `1` for a replace that modifies nothing; read candidates
+  are opened without blocking and checked through the open descriptor, so a
+  non-regular file swapped in after the walk is listed under `skipped` as
+  `not a regular file` instead of blocking forever.
 - **Concurrent `large-write-file --append` calls no longer lose data.** The
   append now holds a lock on the target's directory across the read and the
   atomic rename, so two writers to one file serialize instead of one
