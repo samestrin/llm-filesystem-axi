@@ -43,7 +43,7 @@ Every command takes `--help`. Run `llm-filesystem` with no arguments to see the 
 
 `edit-block`, `safe-edit`, `edit-blocks` and `edit-multiple-blocks` require their old text to match exactly once by default. Use `--replace-all` to replace every occurrence; without it, an ambiguous match refuses the edit. For example: `llm-filesystem edit-block --path file.txt --old "foo" --new "bar" --replace-all`.
 
-`search-and-replace` does not open FIFOs, sockets, devices or other non-regular files (including symlinks to them); each is listed under `skipped` with its path and `not a regular file`. Files and directories it cannot read are also listed there with their path and reason, while binary files remain silent policy skips. Every matched file it leaves unchanged is listed under `skipped`; if all matched files are skipped, it exits `1`.
+`search-and-replace` does not open FIFOs, sockets, devices or other non-regular files (including symlinks to them); each is listed under `skipped` with its path and `not a regular file`. Files and directories it cannot read are also listed there with their path and reason, while binary files remain silent policy skips. Every matched file it leaves unchanged is listed under `skipped`; if all matched files are skipped, it exits `1`. A run that modifies nothing exits `0` when its only skips are non-regular files — a socket or FIFO was never replaceable — and `1` when any file or directory could not be read or written, so a replace that writes nothing never reports success over a tree it could not fully read.
 
 **Directories**
 
