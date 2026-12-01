@@ -6,7 +6,7 @@
 
 ## Demo
 
-<img src="docs/demo/llm-filesystem.gif" alt="A terminal session running llm-filesystem v1.0.2: the version check, a file read, a code search and a directory listing in TOON output">
+<img src="docs/demo/llm-filesystem.gif" alt="A terminal session running llm-filesystem v1.1.2: the version check, a file read, a code search and a directory listing in TOON output">
 
 The GIF is rendered from [`docs/demo/llm-filesystem.tape`](docs/demo/llm-filesystem.tape); [`docs/demo/README.md`](docs/demo/README.md) gives the command that renders it again.
 
