@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,59 @@ func editFixture(t *testing.T) (dir, file string) {
 		t.Fatal(err)
 	}
 	return dir, file
+}
+
+// The core edit result carries an unlocked-write warning in Message, but the
+// text renderers used to discard it. Text callers must see the warning exactly
+// once, and the edit must still have reached disk rather than merely reported it.
+func TestEditCommandsTextReportsLockFailure(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires directory permissions to deny the lock open")
+	}
+
+	commands := []struct {
+		name string
+		args func(dir, file string) []string
+	}{
+		{"edit-block", func(_, file string) []string {
+			return []string{"edit-block", "--path", file, "--old", "foo", "--new", "bar"}
+		}},
+		{"edit-blocks", func(_, file string) []string {
+			return []string{"edit-blocks", "--path", file, "--edits", `[{"old_string":"foo","new_string":"bar"}]`}
+		}},
+		{"safe-edit", func(_, file string) []string {
+			return []string{"safe-edit", "--path", file, "--old", "foo", "--new", "bar", "--backup=false"}
+		}},
+		{"edit-multiple-blocks", func(_, file string) []string {
+			return []string{"edit-multiple-blocks", "--path", file, "--edits", `[{"old_text":"foo","new_text":"bar"}]`, "--backup=false"}
+		}},
+		{"search-and-replace", func(_, file string) []string {
+			return []string{"search-and-replace", "--path", file, "--pattern", "foo", "--replacement", "bar"}
+		}},
+	}
+
+	for _, command := range commands {
+		t.Run(command.name, func(t *testing.T) {
+			dir := t.TempDir()
+			file := filepath.Join(dir, "f.txt")
+			if err := os.WriteFile(file, []byte("foo\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, 0o333); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+			stdout, _, code := runCLI(t, append(command.args(dir, file), "--format", "text")...)
+			if code > 0 {
+				t.Fatalf("%s exited %d\n%s", command.name, code, stdout)
+			}
+			if got := strings.Count(stdout, "edit lock not taken"); got != 1 {
+				t.Errorf("text output contains the lock warning %d times, want 1\n%s", got, stdout)
+			}
+			assertFileContent(t, file, "bar\n")
+		})
+	}
 }
 
 func assertFileContent(t *testing.T, file, want string) {

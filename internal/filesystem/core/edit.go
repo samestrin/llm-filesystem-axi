@@ -92,9 +92,9 @@ var (
 	// syncInPlaceFile is the in-place write's fsync, separate so a test can
 	// fail it after the file has been truncated and rewritten.
 	syncInPlaceFile = func(f *os.File) error { return f.Sync() }
-	// readReplaceFile is the replace walk's whole-file read, a variable so a
-	// test can fail it after isBinaryFile has already read the first 512
-	// bytes: no real filesystem fails the second read but not the first.
+	// readReplaceFile is an edit's whole-file read, a variable so a test can
+	// fail it after isBinaryFile has already read the first 512 bytes: no real
+	// filesystem fails the second read but not the first.
 	readReplaceFile = func(path string) ([]byte, error) {
 		f, err := openRegularFile(path)
 		if err != nil {
@@ -223,6 +223,38 @@ func replaceFile(path string, data []byte) (string, error) {
 	return writeFileAtomic(path, data, fileMode(info))
 }
 
+// modifyEditFile serializes the whole read-transform-write critical section on
+// the same parent-directory lock as appends. The transform returns write=false
+// for previews and unchanged content. It runs with the lock held, so backup
+// creation belongs in it and must not take another lock: flocking a second
+// descriptor for the same directory in this process would block.
+func modifyEditFile(path string, transform func(content string) (newContent string, write bool, err error)) (inPlace, lockNote string, err error) {
+	lockPath := path
+	if resolved, resolveErr := ResolvePath(path); resolveErr == nil {
+		lockPath = resolved
+	}
+	unlock, note := lockAppend(lockPath)
+	defer unlock()
+	lockNote = strings.Replace(note, "append lock not taken", "edit lock not taken", 1)
+
+	content, err := readReplaceFile(path)
+	if err != nil {
+		return "", lockNote, fmt.Errorf("failed to read file: %w", err)
+	}
+	newContent, write, err := transform(string(content))
+	if err != nil {
+		return "", lockNote, err
+	}
+	if !write {
+		return "", lockNote, nil
+	}
+	inPlace, err = replaceFile(path, []byte(newContent))
+	if err != nil {
+		return "", lockNote, fmt.Errorf("failed to write file: %w", err)
+	}
+	return inPlace, lockNote, nil
+}
+
 // refuseEditThroughHardLinks is refuseHardLinks for an edit, which has the
 // file's path but not its info.
 func refuseEditThroughHardLinks(path, shown string, allowedDirs []string) error {
@@ -275,36 +307,34 @@ func EditBlock(opts EditBlockOptions) (*EditResult, error) {
 		return nil, err
 	}
 
-	// Read file content
-	content, err := os.ReadFile(normalizedPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read file: %w", err)
-	}
-
-	newContent, n, err := replaceMatches(string(content), opts.OldString, opts.NewString, opts.ReplaceAll, 0, "old_string")
+	replacements := 0
+	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(content string) (string, bool, error) {
+		newContent, n, err := replaceMatches(content, opts.OldString, opts.NewString, opts.ReplaceAll, 0, "old_string")
+		if err != nil {
+			return "", false, err
+		}
+		if n == 0 {
+			return "", false, noMatch("old_string not found in file")
+		}
+		replacements = n
+		return newContent, true, nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if n == 0 {
-		return nil, noMatch("old_string not found in file")
-	}
-
-	inPlace, err := replaceFile(normalizedPath, []byte(newContent))
-	if err != nil {
-		return nil, fmt.Errorf("failed to write file: %w", err)
 	}
 
 	result := &EditResult{
 		Path:         normalizedPath,
 		Success:      true,
 		Changes:      1,
-		Replacements: n,
+		Replacements: replacements,
 		Message:      "Edit completed successfully",
 	}
 	if inPlace != "" {
 		result.InPlace = true
 		result.Message += inPlaceNote(inPlace)
 	}
+	result.Message += lockNote
 	return result, nil
 }
 
@@ -341,59 +371,50 @@ func EditBlocks(opts EditBlocksOptions) (*EditResult, error) {
 		return nil, err
 	}
 
-	// Read file content
-	content, err := os.ReadFile(normalizedPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read file: %w", err)
-	}
-
-	if len(opts.Edits) == 0 {
-		return nil, usageErrorf("edits is required")
-	}
-
-	contentStr := string(content)
 	changes := 0
 	unmatched := 0
 	replacements := 0
-
-	// EditBlock, the singular form, refuses both of these outright. This one
-	// used to `continue` past them and then report "Applied 0 edits
-	// successfully" — two sibling functions disagreeing about whether a no-op
-	// is a success.
-	//
-	// The empty case is the one that bites through JSON: --edits decodes into
-	// EditPair{old_string,new_string}, Go ignores unknown fields, so a payload
-	// keyed {old,new} produces entirely empty edits and every one was skipped.
-	for i, edit := range opts.Edits {
-		if edit.OldString == "" {
-			return nil, fmt.Errorf("edit %d: old_string is required", i+1)
+	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(contentStr string) (string, bool, error) {
+		if len(opts.Edits) == 0 {
+			return "", false, usageErrorf("edits is required")
 		}
 
-		// Checked against the content as the earlier edits left it, and one
-		// ambiguous edit refuses the batch before anything is written.
-		next, n, err := replaceMatches(contentStr, edit.OldString, edit.NewString, opts.ReplaceAll, i+1, "old_string")
-		if err != nil {
-			return nil, err
+		// EditBlock, the singular form, refuses both of these outright. This one
+		// used to `continue` past them and then report "Applied 0 edits
+		// successfully" — two sibling functions disagreeing about whether a no-op
+		// is a success.
+		//
+		// The empty case is the one that bites through JSON: --edits decodes into
+		// EditPair{old_string,new_string}, Go ignores unknown fields, so a payload
+		// keyed {old,new} produces entirely empty edits and every one was skipped.
+		for i, edit := range opts.Edits {
+			if edit.OldString == "" {
+				return "", false, fmt.Errorf("edit %d: old_string is required", i+1)
+			}
+
+			// Checked against the content as the earlier edits left it, and one
+			// ambiguous edit refuses the batch before anything is written.
+			next, n, err := replaceMatches(contentStr, edit.OldString, edit.NewString, opts.ReplaceAll, i+1, "old_string")
+			if err != nil {
+				return "", false, err
+			}
+			if n == 0 {
+				unmatched++
+				continue
+			}
+
+			contentStr = next
+			changes++
+			replacements += n
 		}
-		if n == 0 {
-			unmatched++
-			continue
+
+		if changes == 0 {
+			return "", false, noMatch(fmt.Sprintf("old_string not found in file: none of %d edits matched", len(opts.Edits)))
 		}
-
-		contentStr = next
-		changes++
-		replacements += n
-	}
-
-	if changes == 0 {
-		return nil, noMatch(fmt.Sprintf("old_string not found in file: none of %d edits matched", len(opts.Edits)))
-	}
-
-	// Only write when something changed. The previous version rewrote the file
-	// even on a zero-change run, bumping its mtime for no reason.
-	inPlace, err := replaceFile(normalizedPath, []byte(contentStr))
+		return contentStr, true, nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to write file: %w", err)
+		return nil, err
 	}
 
 	// "Applied N of M" rather than "Applied N successfully": a partial result is
@@ -406,6 +427,7 @@ func EditBlocks(opts EditBlocksOptions) (*EditResult, error) {
 	if inPlace != "" {
 		message += inPlaceNote(inPlace)
 	}
+	message += lockNote
 
 	return &EditResult{
 		Path:         normalizedPath,
@@ -451,59 +473,50 @@ func SafeEdit(opts SafeEditOptions) (*EditResult, error) {
 		return nil, err
 	}
 
-	// Read file content
-	content, err := os.ReadFile(normalizedPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read file: %w", err)
-	}
+	result := &EditResult{Path: normalizedPath, Success: true, Changes: 1, DryRun: opts.DryRun}
+	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(contentStr string) (string, bool, error) {
+		// Refused before the dry-run return too: a preview of a first-match edit
+		// previews an edit the tool must not make.
+		newContent, n, err := replaceMatches(contentStr, opts.OldString, opts.NewString, opts.ReplaceAll, 0, "old_string")
+		if err != nil {
+			return "", false, err
+		}
+		if n == 0 {
+			return "", false, noMatch("old_string not found in file")
+		}
+		result.Replacements = n
+		result.OldContent = contentStr
+		result.NewContent = newContent
 
-	contentStr := string(content)
+		if opts.DryRun {
+			return newContent, false, nil
+		}
 
-	// Refused before the dry-run return too: a preview of a first-match edit
-	// previews an edit the tool must not make.
-	newContent, n, err := replaceMatches(contentStr, opts.OldString, opts.NewString, opts.ReplaceAll, 0, "old_string")
+		// Create backup if requested. A requested backup that failed must refuse
+		// the edit: applying it would leave the caller without their safety copy.
+		if opts.Backup {
+			backupPath, err := createEditBackup(normalizedPath)
+			if err != nil {
+				return "", false, fmt.Errorf("failed to create backup: %w", err)
+			}
+			result.Backup = backupPath
+		}
+		return newContent, true, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if n == 0 {
-		return nil, noMatch("old_string not found in file")
-	}
-
-	result := &EditResult{
-		Path:         normalizedPath,
-		Success:      true,
-		Changes:      1,
-		Replacements: n,
-		OldContent:   contentStr,
-		NewContent:   newContent,
-		DryRun:       opts.DryRun,
-	}
 
 	if opts.DryRun {
-		result.Message = "Dry run - no changes made"
+		result.Message = "Dry run - no changes made" + lockNote
 		return result, nil
 	}
-
-	// Create backup if requested. A requested backup that failed must refuse
-	// the edit: applying it would leave the caller without their safety copy.
-	if opts.Backup {
-		backupPath, err := createEditBackup(normalizedPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create backup: %w", err)
-		}
-		result.Backup = backupPath
-	}
-
-	inPlace, err := replaceFile(normalizedPath, []byte(newContent))
-	if err != nil {
-		return nil, fmt.Errorf("failed to write file: %w", err)
-	}
-
 	result.Message = "Edit completed successfully"
 	if inPlace != "" {
 		result.InPlace = true
 		result.Message += inPlaceNote(inPlace)
 	}
+	result.Message += lockNote
 	return result, nil
 }
 
@@ -559,46 +572,40 @@ func EditFile(opts EditFileOptions) (*EditResult, error) {
 		return nil, err
 	}
 
-	// Read file content
-	fileContent, err := os.ReadFile(normalizedPath)
+	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(fileContent string) (string, bool, error) {
+		lines := strings.Split(fileContent, "\n")
+
+		switch opts.Operation {
+		case "insert":
+			if opts.Line < 1 || opts.Line > len(lines)+1 {
+				return "", false, fmt.Errorf("line number out of range")
+			}
+			newLines := make([]string, 0, len(lines)+1)
+			newLines = append(newLines, lines[:opts.Line-1]...)
+			newLines = append(newLines, opts.Content)
+			newLines = append(newLines, lines[opts.Line-1:]...)
+			lines = newLines
+
+		case "delete":
+			if opts.Line < 1 || opts.Line > len(lines) {
+				return "", false, fmt.Errorf("line number out of range")
+			}
+			lines = append(lines[:opts.Line-1], lines[opts.Line:]...)
+
+		case "replace":
+			if opts.Line < 1 || opts.Line > len(lines) {
+				return "", false, fmt.Errorf("line number out of range")
+			}
+			lines[opts.Line-1] = opts.Content
+
+		default:
+			return "", false, usageErrorf("unknown operation %q (use insert, replace or delete)", opts.Operation)
+		}
+
+		return strings.Join(lines, "\n"), true, nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to read file: %w", err)
-	}
-
-	lines := strings.Split(string(fileContent), "\n")
-
-	switch opts.Operation {
-	case "insert":
-		if opts.Line < 1 || opts.Line > len(lines)+1 {
-			return nil, fmt.Errorf("line number out of range")
-		}
-		newLines := make([]string, 0, len(lines)+1)
-		newLines = append(newLines, lines[:opts.Line-1]...)
-		newLines = append(newLines, opts.Content)
-		newLines = append(newLines, lines[opts.Line-1:]...)
-		lines = newLines
-
-	case "delete":
-		if opts.Line < 1 || opts.Line > len(lines) {
-			return nil, fmt.Errorf("line number out of range")
-		}
-		lines = append(lines[:opts.Line-1], lines[opts.Line:]...)
-
-	case "replace":
-		if opts.Line < 1 || opts.Line > len(lines) {
-			return nil, fmt.Errorf("line number out of range")
-		}
-		lines[opts.Line-1] = opts.Content
-
-	default:
-		return nil, usageErrorf("unknown operation %q (use insert, replace or delete)", opts.Operation)
-	}
-
-	newContent := strings.Join(lines, "\n")
-
-	inPlace, err := replaceFile(normalizedPath, []byte(newContent))
-	if err != nil {
-		return nil, fmt.Errorf("failed to write file: %w", err)
+		return nil, err
 	}
 
 	result := &EditResult{
@@ -611,6 +618,7 @@ func EditFile(opts EditFileOptions) (*EditResult, error) {
 		result.InPlace = true
 		result.Message += inPlaceNote(inPlace)
 	}
+	result.Message += lockNote
 	return result, nil
 }
 
@@ -743,41 +751,31 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 			return nil
 		}
 
-		// Read file. A read failure is listed too: it was the third silent
-		// drop in f048dffc.
-		content, err := readReplaceFile(filePath)
+		var contentStr, newContent string
+		inPlace, lockNote, err := modifyEditFile(filePath, func(content string) (string, bool, error) {
+			contentStr = content
+			newContent = replaceFn(contentStr)
+			if contentStr == newContent {
+				return newContent, false, nil
+			}
+
+			// A file with another name, which may be outside the allowed
+			// directories, is skipped like any file it cannot write (EST-8805).
+			// Checked after the match, so only a file it would have changed is
+			// listed.
+			if err := refuseEditThroughHardLinks(filePath, filePath, opts.AllowedDirs); err != nil {
+				return "", false, err
+			}
+			return newContent, !opts.DryRun, nil
+		})
 		if err != nil {
-			skipped = append(skipped, SkippedFile{Path: filePath, Reason: skipReason(err)})
-			return nil
-		}
-
-		contentStr := string(content)
-		newContent := replaceFn(contentStr)
-
-		if contentStr == newContent {
-			return nil // No changes
-		}
-
-		// A file with another name, which may be outside the allowed
-		// directories, is skipped like any file it cannot write (EST-8805).
-		// Checked after the match, so only a file it would have changed is
-		// listed.
-		if err := refuseEditThroughHardLinks(filePath, filePath, opts.AllowedDirs); err != nil {
-			// The entry already names the file; the refusal names it again.
-			reason := strings.TrimPrefix(err.Error(), fmt.Sprintf("path %q ", filePath))
+			// The entry already names the file; a hard-link refusal names it again.
+			reason := strings.TrimPrefix(skipReason(err), fmt.Sprintf("path %q ", filePath))
 			skipped = append(skipped, SkippedFile{Path: filePath, Reason: reason})
 			return nil
 		}
-
-		inPlace := ""
-		if !opts.DryRun {
-			// replaceFile stats through a symlink. Walk's info is the link's
-			// own Lstat (mode 0777), and keeping that mode chmodded the
-			// target behind the link to rwxrwxrwx.
-			if inPlace, err = replaceFile(filePath, []byte(newContent)); err != nil {
-				skipped = append(skipped, SkippedFile{Path: filePath, Reason: skipReason(err)})
-				return nil
-			}
+		if contentStr == newContent {
+			return nil // No changes
 		}
 
 		// Counted once written: the matches in a skipped file were never
@@ -795,6 +793,7 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 		if inPlace != "" {
 			message += inPlaceNote(inPlace)
 		}
+		message += lockNote
 
 		results = append(results, EditResult{
 			Path:    filePath,
@@ -899,151 +898,148 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 		return nil, err
 	}
 
-	// Read file content
-	content, err := os.ReadFile(normalizedPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read file: %w", err)
-	}
-
-	if len(opts.Edits) == 0 {
-		return nil, usageErrorf("edits is required")
-	}
-
-	contentStr := string(content)
-	originalLines := len(strings.Split(contentStr, "\n"))
+	originalLines := 0
 	totalChanges := 0
 	successfulEdits := 0
 	replacements := 0
 	editResults := make([]EditOpResult, 0, len(opts.Edits))
-
-	// Process each edit
-	for i, edit := range opts.Edits {
-		mode := edit.Mode
-		if mode == "" {
-			mode = "replace"
+	var backupPath *string
+	newContent := ""
+	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(contentStr string) (string, bool, error) {
+		if len(opts.Edits) == 0 {
+			return "", false, usageErrorf("edits is required")
 		}
 
-		opResult := EditOpResult{
-			EditIndex:  i + 1,
-			Mode:       mode,
-			LineNumber: edit.LineNumber,
-		}
+		originalLines = len(strings.Split(contentStr, "\n"))
 
-		switch mode {
-		case "replace":
-			if edit.OldText == "" {
-				return nil, fmt.Errorf("edit %d: old_text is required for replace mode", i+1)
+		// Process each edit
+		for i, edit := range opts.Edits {
+			mode := edit.Mode
+			if mode == "" {
+				mode = "replace"
 			}
-			next, n, err := replaceMatches(contentStr, edit.OldText, edit.NewText, opts.ReplaceAll, i+1, "old_text")
-			if err != nil {
-				return nil, err
+
+			opResult := EditOpResult{
+				EditIndex:  i + 1,
+				Mode:       mode,
+				LineNumber: edit.LineNumber,
 			}
-			if n > 0 {
-				contentStr = next
+
+			switch mode {
+			case "replace":
+				if edit.OldText == "" {
+					return "", false, fmt.Errorf("edit %d: old_text is required for replace mode", i+1)
+				}
+				next, n, err := replaceMatches(contentStr, edit.OldText, edit.NewText, opts.ReplaceAll, i+1, "old_text")
+				if err != nil {
+					return "", false, err
+				}
+				if n > 0 {
+					contentStr = next
+					opResult.Status = "success"
+					opResult.ChangesMade = 1
+					opResult.OldText = truncatePreview(edit.OldText, 50)
+					opResult.NewText = truncatePreview(edit.NewText, 50)
+					totalChanges++
+					successfulEdits++
+					replacements += n
+				} else {
+					opResult.Status = "not_found"
+					opResult.ChangesMade = 0
+				}
+
+			case "insert_before":
+				if edit.LineNumber < 1 {
+					opResult.Status = "invalid_line"
+					opResult.ChangesMade = 0
+					editResults = append(editResults, opResult)
+					continue
+				}
+				lines := strings.Split(contentStr, "\n")
+				if edit.LineNumber > len(lines)+1 {
+					opResult.Status = "line_out_of_range"
+					opResult.ChangesMade = 0
+					editResults = append(editResults, opResult)
+					continue
+				}
+				newLines := make([]string, 0, len(lines)+1)
+				newLines = append(newLines, lines[:edit.LineNumber-1]...)
+				newLines = append(newLines, edit.NewText)
+				newLines = append(newLines, lines[edit.LineNumber-1:]...)
+				contentStr = strings.Join(newLines, "\n")
 				opResult.Status = "success"
 				opResult.ChangesMade = 1
-				opResult.OldText = truncatePreview(edit.OldText, 50)
-				opResult.NewText = truncatePreview(edit.NewText, 50)
+				opResult.InsertedLine = truncatePreview(edit.NewText, 50)
 				totalChanges++
 				successfulEdits++
-				replacements += n
-			} else {
-				opResult.Status = "not_found"
-				opResult.ChangesMade = 0
+
+			case "insert_after":
+				if edit.LineNumber < 1 {
+					opResult.Status = "invalid_line"
+					opResult.ChangesMade = 0
+					editResults = append(editResults, opResult)
+					continue
+				}
+				lines := strings.Split(contentStr, "\n")
+				if edit.LineNumber > len(lines) {
+					opResult.Status = "line_out_of_range"
+					opResult.ChangesMade = 0
+					editResults = append(editResults, opResult)
+					continue
+				}
+				newLines := make([]string, 0, len(lines)+1)
+				newLines = append(newLines, lines[:edit.LineNumber]...)
+				newLines = append(newLines, edit.NewText)
+				newLines = append(newLines, lines[edit.LineNumber:]...)
+				contentStr = strings.Join(newLines, "\n")
+				opResult.Status = "success"
+				opResult.ChangesMade = 1
+				opResult.InsertedLine = truncatePreview(edit.NewText, 50)
+				totalChanges++
+				successfulEdits++
+
+			case "delete_line":
+				if edit.LineNumber < 1 {
+					opResult.Status = "invalid_line"
+					opResult.ChangesMade = 0
+					editResults = append(editResults, opResult)
+					continue
+				}
+				lines := strings.Split(contentStr, "\n")
+				if edit.LineNumber > len(lines) {
+					opResult.Status = "line_out_of_range"
+					opResult.ChangesMade = 0
+					editResults = append(editResults, opResult)
+					continue
+				}
+				opResult.DeletedLine = truncatePreview(lines[edit.LineNumber-1], 50)
+				lines = append(lines[:edit.LineNumber-1], lines[edit.LineNumber:]...)
+				contentStr = strings.Join(lines, "\n")
+				opResult.Status = "success"
+				opResult.ChangesMade = 1
+				totalChanges++
+				successfulEdits++
 			}
 
-		case "insert_before":
-			if edit.LineNumber < 1 {
-				opResult.Status = "invalid_line"
-				opResult.ChangesMade = 0
-				editResults = append(editResults, opResult)
-				continue
-			}
-			lines := strings.Split(contentStr, "\n")
-			if edit.LineNumber > len(lines)+1 {
-				opResult.Status = "line_out_of_range"
-				opResult.ChangesMade = 0
-				editResults = append(editResults, opResult)
-				continue
-			}
-			newLines := make([]string, 0, len(lines)+1)
-			newLines = append(newLines, lines[:edit.LineNumber-1]...)
-			newLines = append(newLines, edit.NewText)
-			newLines = append(newLines, lines[edit.LineNumber-1:]...)
-			contentStr = strings.Join(newLines, "\n")
-			opResult.Status = "success"
-			opResult.ChangesMade = 1
-			opResult.InsertedLine = truncatePreview(edit.NewText, 50)
-			totalChanges++
-			successfulEdits++
-
-		case "insert_after":
-			if edit.LineNumber < 1 {
-				opResult.Status = "invalid_line"
-				opResult.ChangesMade = 0
-				editResults = append(editResults, opResult)
-				continue
-			}
-			lines := strings.Split(contentStr, "\n")
-			if edit.LineNumber > len(lines) {
-				opResult.Status = "line_out_of_range"
-				opResult.ChangesMade = 0
-				editResults = append(editResults, opResult)
-				continue
-			}
-			newLines := make([]string, 0, len(lines)+1)
-			newLines = append(newLines, lines[:edit.LineNumber]...)
-			newLines = append(newLines, edit.NewText)
-			newLines = append(newLines, lines[edit.LineNumber:]...)
-			contentStr = strings.Join(newLines, "\n")
-			opResult.Status = "success"
-			opResult.ChangesMade = 1
-			opResult.InsertedLine = truncatePreview(edit.NewText, 50)
-			totalChanges++
-			successfulEdits++
-
-		case "delete_line":
-			if edit.LineNumber < 1 {
-				opResult.Status = "invalid_line"
-				opResult.ChangesMade = 0
-				editResults = append(editResults, opResult)
-				continue
-			}
-			lines := strings.Split(contentStr, "\n")
-			if edit.LineNumber > len(lines) {
-				opResult.Status = "line_out_of_range"
-				opResult.ChangesMade = 0
-				editResults = append(editResults, opResult)
-				continue
-			}
-			opResult.DeletedLine = truncatePreview(lines[edit.LineNumber-1], 50)
-			lines = append(lines[:edit.LineNumber-1], lines[edit.LineNumber:]...)
-			contentStr = strings.Join(lines, "\n")
-			opResult.Status = "success"
-			opResult.ChangesMade = 1
-			totalChanges++
-			successfulEdits++
+			editResults = append(editResults, opResult)
 		}
 
-		editResults = append(editResults, opResult)
-	}
-
-	if successfulEdits == 0 {
-		return nil, noMatch(fmt.Sprintf("none of %d edits applied", len(opts.Edits)))
-	}
-
-	var backupPath *string
-	if opts.Backup {
-		bp, err := createEditBackup(normalizedPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create backup: %w", err)
+		if successfulEdits == 0 {
+			return "", false, noMatch(fmt.Sprintf("none of %d edits applied", len(opts.Edits)))
 		}
-		backupPath = &bp
-	}
 
-	inPlace, err := replaceFile(normalizedPath, []byte(contentStr))
+		if opts.Backup {
+			bp, err := createEditBackup(normalizedPath)
+			if err != nil {
+				return "", false, fmt.Errorf("failed to create backup: %w", err)
+			}
+			backupPath = &bp
+		}
+		newContent = contentStr
+		return contentStr, true, nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to write file: %w", err)
+		return nil, err
 	}
 
 	// Get final file info
@@ -1053,7 +1049,7 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 		finalSize = finalInfo.Size()
 	}
 
-	newLines := len(strings.Split(contentStr, "\n"))
+	newLines := len(strings.Split(newContent, "\n"))
 
 	unmatched := len(opts.Edits) - successfulEdits
 
@@ -1064,6 +1060,7 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 	if inPlace != "" {
 		message += inPlaceNote(inPlace)
 	}
+	message += lockNote
 
 	return &MultiEditResult{
 		Message:         message,

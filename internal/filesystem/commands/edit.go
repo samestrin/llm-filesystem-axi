@@ -121,6 +121,16 @@ func decodeMultiEdits(raw string) ([]core.MultiEditOperation, error) {
 
 const replaceAllUsage = "Replace every occurrence of the old text (default: refuse unless it matches exactly once)"
 
+// appendEditLockWarning carries an unlocked edit into the text format, whose
+// output has no structured message field. Omitting it makes an unserialised
+// write look like an ordinary locked one.
+func appendEditLockWarning(msg, message string) string {
+	if i := strings.Index(message, "; edit lock not taken"); i >= 0 {
+		return msg + "\n" + strings.TrimPrefix(message[i:], "; ")
+	}
+	return msg
+}
+
 // newUsage is the --new help for edit-block and safe-edit. --new is required:
 // left out, it read as "" and the edit DELETED the match with exit 0, as a
 // missing new_string did in edit-blocks (EST-8264). --new "" still deletes,
@@ -148,7 +158,8 @@ func editBlockCmd() *cobra.Command {
 				return
 			}
 			OutputResult(result, func() string {
-				return fmt.Sprintf("Edited %s: %d change(s)", result.Path, result.Changes)
+				msg := fmt.Sprintf("Edited %s: %d change(s)", result.Path, result.Changes)
+				return appendEditLockWarning(msg, result.Message)
 			})
 		},
 	}
@@ -190,7 +201,8 @@ func editBlocksCmd() *cobra.Command {
 				return
 			}
 			OutputResult(result, func() string {
-				return fmt.Sprintf("Edited %s: %d change(s)", result.Path, result.Changes)
+				msg := fmt.Sprintf("Edited %s: %d change(s)", result.Path, result.Changes)
+				return appendEditLockWarning(msg, result.Message)
 			})
 		},
 	}
@@ -239,6 +251,8 @@ func editMultipleBlocksCmd() *cobra.Command {
 				// reader could not tell the write was not atomic, or why.
 				if result.InPlace {
 					msg += "\n" + result.Message
+				} else {
+					msg = appendEditLockWarning(msg, result.Message)
 				}
 				return msg
 			})
@@ -286,6 +300,8 @@ func safeEditCmd() *cobra.Command {
 				// reader could not tell the write was not atomic, or why.
 				if result.InPlace {
 					msg += "\n" + result.Message
+				} else {
+					msg = appendEditLockWarning(msg, result.Message)
 				}
 				if dryRun {
 					msg = "[DRY RUN] " + msg
@@ -384,6 +400,9 @@ func searchAndReplaceCmd() *cobra.Command {
 					result.FilesModified, result.TotalChanges)
 				if dryRun {
 					msg = "[DRY RUN] " + msg
+				}
+				for _, file := range result.Results {
+					msg = appendEditLockWarning(msg, file.Message)
 				}
 				// The paths and reasons reach text through the help line, as
 				// search's skipped does.
