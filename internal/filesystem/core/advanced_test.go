@@ -15,6 +15,93 @@ import (
 	"testing"
 )
 
+// Both walks discarded every callback error, including the root's Lstat or
+// ReadDir failure, and returned a zero-filled result. A missing or unreadable
+// root must instead be distinguishable from an empty directory.
+func TestSizeWalksRejectAnUnreadableRoot(t *testing.T) {
+	commands := []struct {
+		name string
+		run  func(string) (any, error)
+	}{
+		{
+			name: "get-disk-usage",
+			run: func(path string) (any, error) {
+				return GetDiskUsage(DiskUsageOptions{Path: path})
+			},
+		},
+		{
+			name: "find-large-files",
+			run: func(path string) (any, error) {
+				return FindLargeFiles(FindLargeFilesOptions{Path: path})
+			},
+		},
+	}
+
+	for _, command := range commands {
+		t.Run(command.name, func(t *testing.T) {
+			t.Run("missing", func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "missing")
+				res, err := command.run(path)
+				assertUnreadableRoot(t, res, err)
+			})
+
+			t.Run("mode 000", func(t *testing.T) {
+				if os.Getuid() == 0 {
+					t.Skip("running as root; permission bits would not be enforced")
+				}
+				path := t.TempDir()
+				if err := os.Chmod(path, 0o000); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(path, 0o755) })
+
+				res, err := command.run(path)
+				assertUnreadableRoot(t, res, err)
+			})
+		})
+	}
+}
+
+func assertUnreadableRoot(t *testing.T, res any, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("an unreadable root returned a zero-filled result instead of an error: %+v", res)
+	}
+	if !strings.HasPrefix(err.Error(), "path is not readable: ") {
+		t.Errorf("error = %q, want the path-is-not-readable reason", err)
+	}
+}
+
+// Root validation must not copy search-files' rejection of regular files:
+// these commands historically accept one and count it as their only file.
+func TestSizeWalksCountARegularFileRoot(t *testing.T) {
+	content := []byte("large enough")
+	path := filepath.Join(t.TempDir(), "root.txt")
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("get-disk-usage", func(t *testing.T) {
+		res, err := GetDiskUsage(DiskUsageOptions{Path: path})
+		if err != nil {
+			t.Fatalf("a regular-file root failed: %v", err)
+		}
+		if res.TotalFiles != 1 || res.TotalDirs != 0 || res.TotalSize != int64(len(content)) {
+			t.Errorf("result = %+v, want one file and %d bytes", res, len(content))
+		}
+	})
+
+	t.Run("find-large-files", func(t *testing.T) {
+		res, err := FindLargeFiles(FindLargeFilesOptions{Path: path, MinSize: 1})
+		if err != nil {
+			t.Fatalf("a regular-file root failed: %v", err)
+		}
+		if res.Total != 1 || len(res.Files) != 1 || res.Files[0].Path != path || res.Files[0].Size != int64(len(content)) {
+			t.Errorf("result = %+v, want the regular-file root counted once", res)
+		}
+	})
+}
+
 // AC11: sync-directories copies unconditionally, so the only way to find out
 // what it would clobber was to let it.
 //
