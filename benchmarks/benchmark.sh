@@ -163,6 +163,7 @@ echo ""
 # ============================================================================
 # Stamp, table, and copy into place
 # ============================================================================
+python3 "$BENCHMARK_DIR/performance.py" normalize --dir "$STAGE"
 python3 "$BENCHMARK_DIR/performance.py" meta \
     --out "$STAGE/results-meta.json" \
     --bench-dir "$TEST_DIR" \
