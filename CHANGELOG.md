@@ -23,6 +23,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Concurrent edits to one file no longer lose each other's changes.** The
+  read-transform-write cycle now holds the target directory's lock, so edits
+  serialize instead of overwriting each other; when the lock cannot be taken,
+  the result says so instead of presenting the edit as an ordinary atomic one.
 - **A no-match `search-and-replace` over only non-regular files exits `0`,
   and a file swapped for a FIFO mid-run can no longer hang a search or
   replace.** Sockets, FIFOs and devices were never replaceable, so skipping
