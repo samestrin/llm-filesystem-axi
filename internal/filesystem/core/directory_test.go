@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -117,6 +118,63 @@ func TestGetDirectoryTreeNesting(t *testing.T) {
 	if !sub.IsDir {
 		t.Error("sub node is_dir=false, want true")
 	}
+}
+
+// An unreadable root must not be reported as a successful empty tree: the walk
+// could not inspect anything, so GetDirectoryTree has to return the read error.
+func TestGetDirectoryTreeRejectsUnreadableRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read a mode-000 directory")
+	}
+
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+	if _, err := os.ReadDir(root); err == nil {
+		t.Skip("running as a user that can read a mode-000 directory")
+	}
+
+	res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root})
+	if err == nil {
+		t.Fatalf("GetDirectoryTree returned a successful empty tree for an unreadable root: %+v", res)
+	}
+	if !strings.Contains(err.Error(), "path is not readable:") {
+		t.Errorf("error = %q, want path is not readable reason", err)
+	}
+}
+
+// Missing roots stay errors and regular-file roots stay valid single-node
+// trees while the unreadable-directory case is tightened.
+func TestGetDirectoryTreeRootInputBehavior(t *testing.T) {
+	t.Run("missing path", func(t *testing.T) {
+		res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: filepath.Join(t.TempDir(), "missing")})
+		if err == nil {
+			t.Fatalf("GetDirectoryTree returned success for a missing root: %+v", res)
+		}
+		if !strings.Contains(err.Error(), "failed to stat:") {
+			t.Errorf("error = %q, want failed to stat reason", err)
+		}
+	})
+
+	t.Run("regular file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "root.txt")
+		if err := os.WriteFile(path, []byte("contents"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: path, IncludeFiles: true})
+		if err != nil {
+			t.Fatalf("GetDirectoryTree rejected a regular-file root: %v", err)
+		}
+		if res.Tree == nil || res.Tree.IsDir || res.Tree.Path != "." {
+			t.Errorf("tree = %+v, want a single file node at .", res.Tree)
+		}
+		if res.TotalFiles != 1 || res.TotalDirs != 0 || res.TotalSize != int64(len("contents")) {
+			t.Errorf("totals = files %d, dirs %d, size %d; want 1, 0, 8", res.TotalFiles, res.TotalDirs, res.TotalSize)
+		}
+	})
 }
 
 // TestAXIProjectionContract locks the JSON field names that the CLI's minimal
