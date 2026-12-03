@@ -6,6 +6,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Concurrent edits to one file no longer lose each other's changes.** The
+  read-transform-write cycle now holds the target directory's lock, so edits
+  serialize instead of overwriting each other; when the lock cannot be taken,
+  the result says so instead of presenting the edit as an ordinary atomic one.
+
+## [1.1.3] - 2026-12-03
+
 ### Changed
 
 - **Demo GIF re-rendered on v1.1.2.** The tape uses the dark style the other
@@ -26,10 +35,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- **Concurrent edits to one file no longer lose each other's changes.** The
-  read-transform-write cycle now holds the target directory's lock, so edits
-  serialize instead of overwriting each other; when the lock cannot be taken,
-  the result says so instead of presenting the edit as an ordinary atomic one.
+- **`setup` re-checks its write directory immediately before each final move.**
+  A directory swapped for a symlink after the temporary file was written could
+  send that move outside the project. The destination is now verified again
+  after the temporary file is closed, so this race is refused with no file
+  written outside the project.
 - **A no-match `search-and-replace` over only non-regular files exits `0`,
   and a file swapped for a FIFO mid-run can no longer hang a search or
   replace.** Sockets, FIFOs and devices were never replaceable, so skipping

@@ -6,7 +6,7 @@
 
 ## Demo
 
-<img src="docs/demo/llm-filesystem.gif" alt="A terminal session running llm-filesystem v1.1.2: the version check, a file read, a code search and a directory listing in TOON output">
+<img src="docs/demo/llm-filesystem.gif" alt="A terminal session running llm-filesystem v1.1.3: the version check, a file read, a code search and a directory listing in TOON output">
 
 The GIF is rendered from [`docs/demo/llm-filesystem.tape`](docs/demo/llm-filesystem.tape); [`docs/demo/README.md`](docs/demo/README.md) gives the command that renders it again.
 
@@ -33,8 +33,8 @@ The installer downloads the release binaries for your platform (Linux or macOS, 
 Each release publishes `llm-filesystem-linux-amd64`, `llm-filesystem-linux-arm64`, `llm-filesystem-darwin-amd64`, `llm-filesystem-darwin-arm64`, `llm-filesystem-windows-amd64.exe` and `SHA256SUMS.txt`. Releases that ship the MCP server also publish the matching `llm-filesystem-mcp-<os>-<arch>` assets, listed in the same `SHA256SUMS.txt`; v1.0.3 and earlier have none. Download your platform's binary and the checksum file, check the one line for your asset, then install it:
 
 ```bash
-curl -fsSLO https://github.com/samestrin/llm-filesystem-axi/releases/download/v1.1.2/llm-filesystem-linux-amd64
-curl -fsSLO https://github.com/samestrin/llm-filesystem-axi/releases/download/v1.1.2/SHA256SUMS.txt
+curl -fsSLO https://github.com/samestrin/llm-filesystem-axi/releases/download/v1.1.3/llm-filesystem-linux-amd64
+curl -fsSLO https://github.com/samestrin/llm-filesystem-axi/releases/download/v1.1.3/SHA256SUMS.txt
 grep ' llm-filesystem-linux-amd64$' SHA256SUMS.txt | sha256sum -c -    # macOS: shasum -a 256 -c -
 mkdir -p ~/.local/bin && install -m 755 llm-filesystem-linux-amd64 ~/.local/bin/llm-filesystem
 ```
@@ -46,12 +46,12 @@ The server installs the same way: download its asset for your platform, check it
 Requires Go 1.24 or later.
 
 ```bash
-go install github.com/samestrin/llm-filesystem-axi/cmd/llm-filesystem@v1.1.2
+go install github.com/samestrin/llm-filesystem-axi/cmd/llm-filesystem@v1.1.3
 ```
 
-This installs to `$(go env GOPATH)/bin`, and `--version` prints the tag you installed, without the `v` (`1.1.2` here). A `go install` adds no version stamp, so from `v1.0.3` on the binary falls back to the module version Go records. `v1.0.2` and earlier read only the stamp that the release builds and `make build` add, so a `go install` of one of them prints `1.0.0`; the code is still that release's code.
+This installs to `$(go env GOPATH)/bin`, and `--version` prints the tag you installed, without the `v` (`1.1.3` here). A `go install` adds no version stamp, so from `v1.0.3` on the binary falls back to the module version Go records. `v1.0.2` and earlier read only the stamp that the release builds and `make build` add, so a `go install` of one of them prints `1.0.0`; the code is still that release's code.
 
-From `v1.1.0`, the first release that ships the server, `go install github.com/samestrin/llm-filesystem-axi/cmd/llm-filesystem-mcp@v1.1.2` installs it the same way and it reports the same version; v1.0.3 and earlier do not contain that package.
+From `v1.1.0`, the first release that ships the server, `go install github.com/samestrin/llm-filesystem-axi/cmd/llm-filesystem-mcp@v1.1.3` installs it the same way and it reports the same version; v1.0.3 and earlier do not contain that package.
 
 ### From source
 
@@ -94,7 +94,7 @@ Re-run the installer. It replaces the existing binaries and prints, for each, th
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/samestrin/llm-filesystem-axi/main/install.sh | bash
-curl -fsSL https://raw.githubusercontent.com/samestrin/llm-filesystem-axi/main/install.sh | LLM_FILESYSTEM_VERSION=v1.1.2 bash   # pin a release
+curl -fsSL https://raw.githubusercontent.com/samestrin/llm-filesystem-axi/main/install.sh | LLM_FILESYSTEM_VERSION=v1.1.3 bash   # pin a release
 llm-filesystem --version
 ```
 
@@ -133,7 +133,7 @@ Output, trimmed to the lines that matter:
 Downloading llm-filesystem-linux-amd64 (latest) from https://github.com/samestrin/llm-filesystem-axi/releases/latest/download
 Checksum verified.
 
-1.1.2
+1.1.3
 
 about: "Fast filesystem operations for an AI agent: read, write, edit, search and manage files."
 bin: ~/.local/bin/llm-filesystem
@@ -262,7 +262,7 @@ See [`docs/llm-filesystem-commands.md`](docs/llm-filesystem-commands.md) for the
 |------|---------|---------|
 | `LLM_FILESYSTEM_FULL` | unset | `1`, `true`, `yes` or `on` makes full output the default for every command, as if `--full` were passed. An explicit `--full=false` still wins. |
 | `INSTALL_DIR` | `$HOME/.local/bin` | Installer only: the directory the binary is installed to. |
-| `LLM_FILESYSTEM_VERSION` | `latest` | Installer only: the release tag to install, for example `v1.1.2`. |
+| `LLM_FILESYSTEM_VERSION` | `latest` | Installer only: the release tag to install, for example `v1.1.3`. |
 | `LLM_FILESYSTEM_DOWNLOAD_TIMEOUT` | `300` | Installer only: seconds before a download is abandoned. |
 | `LLM_FILESYSTEM_BASE_URL` | unset | Installer only: the URL the assets are fetched from, overriding the version. Used by the installer's tests. |
 | `LLM_FILESYSTEM_BINARY` | unset | MCP server only: full path to the `llm-filesystem` binary to run, overriding `PATH` and the server's own directory. A path with no executable there is an error, not a fallback. |
@@ -302,22 +302,22 @@ Errors are written to stdout in the active format, `--format text` included, and
 
 `llm-filesystem` compared with [`fast-filesystem-mcp`](https://www.npmjs.com/package/fast-filesystem-mcp). The stamp lines and the table are copied from [`benchmarks/results-performance.md`](benchmarks/results-performance.md), which [`benchmarks/benchmark.sh`](benchmarks/benchmark.sh) generates; [`benchmarks/README.md`](benchmarks/README.md) explains how to run it.
 
-These figures were measured on v1.1.0 and have not been re-run for later releases.
+These figures were measured on the v1.1.3 release-candidate PR head.
 
-- **Tools:** [llm-filesystem](https://github.com/samestrin/llm-filesystem-axi) `1.1.0`, a Go CLI; [fast-filesystem-mcp](https://www.npmjs.com/package/fast-filesystem-mcp) `3.5.2` from npm, an MCP server, on Node.js v24.22.2
-- **Date:** 2026-11-17 (UTC)
+- **Tools:** [llm-filesystem](https://github.com/samestrin/llm-filesystem-axi) `1.1.3`, a Go CLI; [fast-filesystem-mcp](https://www.npmjs.com/package/fast-filesystem-mcp) `3.5.2` from npm, an MCP server, on Node.js v24.23.0
+- **Date:** 2026-12-03 (UTC)
 - **Machine:** Intel(R) Xeon(R) W-2295 CPU @ 3.00GHz, 36 threads, 141.2 GiB RAM, Debian GNU/Linux 13 (trixie) (container), Linux 7.0.0-38-generic (x86_64)
-- **Directory:** 126 files (`BENCH_DIR`, with a `package.json` at its root)
-- **Method:** hyperfine, warmup 3, runs 10, wall-clock per process invocation (hyperfine 1.20.0); each command runs through `sh`, whose own start hyperfine measures and subtracts; each cell is the mean ± the standard deviation. llm-filesystem is a CLI, so each of its figures is one invocation of the binary. fast-filesystem-mcp is reached over MCP, so its handshake, read and tree figures are each one run of `mcp_client.py` (Python 3.13.5), which starts the server, sends `initialize` and one request, and waits for both answers: each includes a server start and the Python client's own start, measured by this run at 25.8 ms ± 1.0 ms. Cold start is `llm-filesystem --version`, and `fast-filesystem-mcp` with stdin closed, which prints its start line and exits at the end of input; each is piped to `head -1` and timed until the pipeline exits.
+- **Directory:** 160 files (`BENCH_DIR`, with a `package.json` at its root)
+- **Method:** hyperfine, warmup 3, runs 10, wall-clock per process invocation (hyperfine 2.0.0); each command runs through `sh`, whose own start hyperfine measures and subtracts; each cell is the mean ± the standard deviation. llm-filesystem is a CLI, so each of its figures is one invocation of the binary. fast-filesystem-mcp is reached over MCP, so its handshake, read and tree figures are each one run of `mcp_client.py` (Python 3.13.5), which starts the server, sends `initialize` and one request, and waits for both answers: each includes a server start and the Python client's own start, measured by this run at 41.8 ms ± 2.0 ms. Cold start is `llm-filesystem --version`, and `fast-filesystem-mcp` with stdin closed, which prints its start line and exits at the end of input; each is piped to `head -1` and timed until the pipeline exits.
 
-| Test | llm-filesystem `1.1.0` | fast-filesystem-mcp `3.5.2` |
+| Test | llm-filesystem `1.1.3` | fast-filesystem-mcp `3.5.2` |
 |---|---:|---:|
-| Cold start | 2.38 ms ± 0.25 ms | 153.7 ms ± 4.5 ms |
-| MCP handshake (`initialize` + `tools/list`) | not applicable: the CLI needs no handshake (llm-filesystem-mcp is not measured here) | 186.2 ms ± 5.7 ms |
-| File read (`package.json`) | 1.97 ms ± 0.06 ms | 186.5 ms ± 7.8 ms |
-| Directory tree (depth 3, files included) | 2.82 ms ± 0.05 ms | 202.0 ms ± 6.0 ms |
+| Cold start | 1.79 ms ± 0.13 ms | 170.7 ms ± 6.4 ms |
+| MCP handshake (`initialize` + `tools/list`) | not applicable: the CLI needs no handshake (llm-filesystem-mcp is not measured here) | 216.7 ms ± 4.0 ms |
+| File read (`package.json`) | 2.01 ms ± 0.28 ms | 226.2 ms ± 7.3 ms |
+| Directory tree (depth 3, files included) | 3.50 ms ± 0.45 ms | 234.8 ms ± 4.9 ms |
 
-- **Tree entries returned below the root:** llm-filesystem 64, fast-filesystem-mcp 63
+- **Tree entries returned below the root:** llm-filesystem 65, fast-filesystem-mcp 64
 
 The test directory is a copy of this repository's source plus a `package.json`, with no node_modules, so both trees cover the same files, as the entry counts above show (fast-filesystem-mcp's default excludes leave out one more name).
 

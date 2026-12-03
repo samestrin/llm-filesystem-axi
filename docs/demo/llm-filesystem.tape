@@ -1,4 +1,4 @@
-# Demo of llm-filesystem v1.1.2. Re-render with: vhs docs/demo/llm-filesystem.tape
+# Demo of llm-filesystem v1.1.3. Re-render with: vhs docs/demo/llm-filesystem.tape
 # Needs llm-filesystem on PATH, plus vhs, ttyd and ffmpeg.
 Output docs/demo/llm-filesystem.gif
 
