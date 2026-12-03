@@ -12,6 +12,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   read-transform-write cycle now holds the target directory's lock, so edits
   serialize instead of overwriting each other; when the lock cannot be taken,
   the result says so instead of presenting the edit as an ordinary atomic one.
+- **`write-file --append` no longer loses its text to a concurrent edit.** It
+  now takes the same lock as edits and `large-write-file --append`; before, an
+  edit's rename could drop the appended text while both reported success.
 
 ## [1.1.3] - 2026-12-03
 

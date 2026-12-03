@@ -3,6 +3,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -178,5 +179,135 @@ func TestLockedLineOperationsPreserveBehavior(t *testing.T) {
 				t.Errorf("file content = %q, want %q", content, test.expected)
 			}
 		})
+	}
+}
+
+// An append that takes the lock is still lost if an edit does not: the edit
+// read the file before the append landed, so its rename put the old content
+// back while both calls reported success. The append is started while the
+// edit is between its read and its write; with the lock it waits and lands
+// on the edited file, without it it lands first and the edit's rename drops it.
+func TestConcurrentAppendAndEditBlockBothLand(t *testing.T) {
+	appenders := []struct {
+		name   string
+		append func(path string) error
+	}{
+		{
+			name: "write file",
+			append: func(path string) error {
+				_, err := WriteFile(WriteFileOptions{Path: path, Content: "appended\n", Append: true})
+				return err
+			},
+		},
+		{
+			name: "large write file",
+			append: func(path string) error {
+				_, err := LargeWriteFile(LargeWriteFileOptions{Path: path, Content: "appended\n", Append: true})
+				return err
+			},
+		},
+	}
+	for _, appender := range appenders {
+		t.Run(appender.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "f.txt")
+			if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			// Only the edit's write is held; the append's own temp-file write
+			// (LargeWriteFile) must pass straight through.
+			appendDone := make(chan error, 1)
+			var held atomic.Bool
+			previousWriteTempFile := writeTempFile
+			writeTempFile = func(f *os.File, data []byte) (int, error) {
+				if held.CompareAndSwap(false, true) {
+					go func() { appendDone <- appender.append(path) }()
+					select {
+					case err := <-appendDone:
+						appendDone <- err
+					case <-time.After(200 * time.Millisecond):
+					}
+				}
+				return previousWriteTempFile(f, data)
+			}
+			t.Cleanup(func() { writeTempFile = previousWriteTempFile })
+
+			if _, err := EditBlock(EditBlockOptions{Path: path, OldString: "old", NewString: "new"}); err != nil {
+				t.Fatalf("EditBlock: %v", err)
+			}
+			if !held.Load() {
+				t.Fatal("the edit never reached its write, so the append was never started")
+			}
+			if err := <-appendDone; err != nil {
+				t.Fatalf("append: %v", err)
+			}
+
+			content, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(content) != "new\nappended\n" {
+				t.Errorf("file content = %q, want both the edit and the append", content)
+			}
+		})
+	}
+}
+
+// An edit that matches nothing must say so and write nothing, and it must
+// decide that under the lock, against the content no writer is midway through
+// changing. The test holds the lock; an edit that does not wait for it has
+// read a file another writer owns. When the lock is released the edit must
+// report the miss and leave the bytes and the modification time as they were.
+func TestEditBlockNoMatchUnderLockLeavesFileUntouched(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.txt")
+	original := []byte("keep\n")
+	if err := os.WriteFile(path, original, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// An old mtime, so any rewrite shows even on a coarse-grained clock.
+	oldTime := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	unlock, note := lockAppend(path)
+	if note != "" {
+		t.Fatalf("test could not take the lock%s", note)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := EditBlock(EditBlockOptions{Path: path, OldString: "absent", NewString: "new"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("EditBlock returned %v while another holder had the lock; it must wait", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	unlock()
+
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("EditBlock did not return after the lock was released")
+	}
+	if !errors.Is(err, ErrNoMatch) {
+		t.Errorf("EditBlock error = %v, want ErrNoMatch", err)
+	}
+	content, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(content) != string(original) {
+		t.Errorf("file content = %q, want %q unchanged", content, original)
+	}
+	info, statErr := os.Stat(path)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if !info.ModTime().Equal(oldTime) {
+		t.Errorf("mtime = %v, want %v unchanged", info.ModTime(), oldTime)
 	}
 }
