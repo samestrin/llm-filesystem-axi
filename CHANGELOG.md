@@ -8,6 +8,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Demo GIF re-rendered on v1.1.2.** The tape uses the dark style the other
+  llm-*-axi demos use (1000x620, Catppuccin Mocha, JetBrains Mono), and the GIF
+  matches the tape again: its listing no longer passes the hidden `--axi` flag.
 - **Documented replacement and archive extraction limits.** The editing commands'
   `--replace-all` flag and `extract-archive`'s `--max-bytes` and `--max-entries`
   flags are now covered in the agent-facing command guidance and reference.
