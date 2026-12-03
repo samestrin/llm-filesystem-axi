@@ -6,6 +6,10 @@
       tool versions, the date, the machine, the directory's file count, the
       settings, and the Python client's own start (from a hyperfine export).
 
+  performance.py normalize [--dir DIR]
+      Replaces hyperfine 2's machine-specific command lines with the stable
+      command names already used by hyperfine 1 exports.
+
   performance.py report [--dir DIR]
       Writes DIR/results-performance.md from results-meta.json and the four
       hyperfine exports in DIR (default: this script's directory). It writes
@@ -207,6 +211,22 @@ def check_result(raw, runs, where):
     return r
 
 
+def cmd_normalize(args):
+    for f, _, _ in TESTS:
+        path = os.path.join(args.dir, f)
+        try:
+            with open(path) as fp:
+                data = json.load(fp)
+        except (OSError, ValueError) as e:
+            raise Refused(f"{f}: {e}")
+        for result in data.get("results") or []:
+            if result.get("name"):
+                result["command"] = result["name"]
+        with open(path, "w") as fp:
+            json.dump(data, fp, indent=2)
+            fp.write("\n")
+
+
 def cmd_meta(args):
     with open(args.client_start) as fp:
         client = json.load(fp)["results"]
@@ -327,11 +347,18 @@ def main():
     p.add_argument("--warmup", type=int, required=True)
     p.add_argument("--runs", type=int, required=True)
     p.add_argument("--client-start", required=True)
+    p = sub.add_parser("normalize")
+    p.add_argument("--dir", default=os.path.dirname(os.path.abspath(__file__)))
     p = sub.add_parser("report")
     p.add_argument("--dir", default=os.path.dirname(os.path.abspath(__file__)))
     args = parser.parse_args()
     try:
-        cmd_meta(args) if args.cmd == "meta" else cmd_report(args)
+        if args.cmd == "meta":
+            cmd_meta(args)
+        elif args.cmd == "normalize":
+            cmd_normalize(args)
+        else:
+            cmd_report(args)
     except Refused as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)

@@ -11,7 +11,7 @@
   "primary_metric": "time_wall_clock",
   "results": [
     {
-      "command": "llm-filesystem get-directory-tree --path '/tmp/paperclip-run-est-10455-393f4ab5-385-EB53tR/bench-src' --depth 3 --include-files > /dev/null",
+      "command": "llm-filesystem",
       "name": "llm-filesystem",
       "measurements": [
         {
@@ -294,7 +294,7 @@
       }
     },
     {
-      "command": "python3 '/tmp/paperclip-run-est-10455-393f4ab5-385-EB53tR/bench-wt/benchmarks/mcp_client.py' --test tree --dir '/tmp/paperclip-run-est-10455-393f4ab5-385-EB53tR/bench-src'",
+      "command": "fast-filesystem-mcp",
       "name": "fast-filesystem-mcp",
       "measurements": [
         {

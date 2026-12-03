@@ -111,6 +111,7 @@ func checkFullRun(t *testing.T, schema string) {
 		var data struct {
 			Results []struct {
 				Command string `json:"command"`
+				Name    string `json:"name"`
 			} `json:"results"`
 		}
 		if err := json.Unmarshal([]byte(readFile(t, filepath.Join(out, f))), &data); err != nil {
@@ -118,6 +119,13 @@ func checkFullRun(t *testing.T, schema string) {
 		}
 		if len(data.Results) == 0 {
 			t.Errorf("%s has no results", f)
+		}
+		// Raw results must not capture the runner's temporary paths: those made
+		// identical benchmarks differ by machine and exposed scratch layout.
+		for _, result := range data.Results {
+			if result.Command != result.Name && result.Name != "" {
+				t.Errorf("%s command %q was not normalized to its name %q", f, result.Command, result.Name)
+			}
 		}
 	}
 

@@ -11,7 +11,7 @@
   "primary_metric": "time_wall_clock",
   "results": [
     {
-      "command": "llm-filesystem --version 2>&1 | head -1",
+      "command": "llm-filesystem",
       "name": "llm-filesystem",
       "measurements": [
         {
@@ -294,7 +294,7 @@
       }
     },
     {
-      "command": "fast-filesystem-mcp < /dev/null 2>&1 | head -1",
+      "command": "fast-filesystem-mcp",
       "name": "fast-filesystem-mcp",
       "measurements": [
         {

@@ -11,7 +11,7 @@
   "primary_metric": "time_wall_clock",
   "results": [
     {
-      "command": "llm-filesystem read-file --path '/tmp/paperclip-run-est-10455-393f4ab5-385-EB53tR/bench-src/package.json' > /dev/null",
+      "command": "llm-filesystem",
       "name": "llm-filesystem",
       "measurements": [
         {
@@ -294,7 +294,7 @@
       }
     },
     {
-      "command": "python3 '/tmp/paperclip-run-est-10455-393f4ab5-385-EB53tR/bench-wt/benchmarks/mcp_client.py' --test read --dir '/tmp/paperclip-run-est-10455-393f4ab5-385-EB53tR/bench-src'",
+      "command": "fast-filesystem-mcp",
       "name": "fast-filesystem-mcp",
       "measurements": [
         {

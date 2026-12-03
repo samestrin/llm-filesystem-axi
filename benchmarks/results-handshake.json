@@ -11,7 +11,7 @@
   "primary_metric": "time_wall_clock",
   "results": [
     {
-      "command": "python3 '/tmp/paperclip-run-est-10455-393f4ab5-385-EB53tR/bench-wt/benchmarks/mcp_client.py' --test handshake --dir '/tmp/paperclip-run-est-10455-393f4ab5-385-EB53tR/bench-src'",
+      "command": "fast-filesystem-mcp",
       "name": "fast-filesystem-mcp",
       "measurements": [
         {
