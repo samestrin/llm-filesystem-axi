@@ -56,6 +56,19 @@ func WriteFile(opts WriteFileOptions) (*WriteFileResult, error) {
 		}
 	}
 
+	// An edit renames a new file over this one, so an unlocked append could
+	// land on the replaced inode and vanish while reporting success.
+	appendLockNote := ""
+	if opts.Append {
+		lockPath := normalizedPath
+		if resolved, resolveErr := ResolvePath(normalizedPath); resolveErr == nil {
+			lockPath = resolved
+		}
+		var unlockAppend func()
+		unlockAppend, appendLockNote = lockAppend(lockPath)
+		defer unlockAppend()
+	}
+
 	// Determine if file exists (for created flag)
 	info, err := os.Stat(normalizedPath)
 	created := os.IsNotExist(err)
@@ -90,7 +103,7 @@ func WriteFile(opts WriteFileOptions) (*WriteFileResult, error) {
 		Path:    normalizedPath,
 		Size:    int64(n),
 		Created: created,
-		Message: "File written successfully",
+		Message: "File written successfully" + appendLockNote,
 	}, nil
 }
 
