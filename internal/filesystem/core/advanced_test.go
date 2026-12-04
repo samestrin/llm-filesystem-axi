@@ -72,6 +72,52 @@ func assertUnreadableRoot(t *testing.T, res any, err error) {
 	}
 }
 
+// Only the root's own failure is fatal. An unreadable directory below a
+// readable root must not abort the whole walk; reporting those is left to a
+// later change, so until then the readable files are still counted.
+func TestSizeWalksSurviveAnUnreadableSubdirectory(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("running as root; permission bits would not be enforced")
+	}
+	content := []byte("large enough")
+	root := t.TempDir()
+	file := filepath.Join(root, "readable.txt")
+	if err := os.WriteFile(file, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(root, "locked")
+	if err := os.Mkdir(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "hidden.txt"), content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	t.Run("get-disk-usage", func(t *testing.T) {
+		res, err := GetDiskUsage(DiskUsageOptions{Path: root})
+		if err != nil {
+			t.Fatalf("an unreadable subdirectory aborted the walk: %v", err)
+		}
+		if res.TotalFiles != 1 || res.TotalSize != int64(len(content)) {
+			t.Errorf("result = %+v, want the one readable file counted", res)
+		}
+	})
+
+	t.Run("find-large-files", func(t *testing.T) {
+		res, err := FindLargeFiles(FindLargeFilesOptions{Path: root, MinSize: 1})
+		if err != nil {
+			t.Fatalf("an unreadable subdirectory aborted the walk: %v", err)
+		}
+		if res.Total != 1 || len(res.Files) != 1 || res.Files[0].Path != file {
+			t.Errorf("result = %+v, want the one readable file listed", res)
+		}
+	})
+}
+
 // Root validation must not copy search-files' rejection of regular files:
 // these commands historically accept one and count it as their only file.
 func TestSizeWalksCountARegularFileRoot(t *testing.T) {
