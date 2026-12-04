@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -248,3 +249,103 @@ func truncForMsg(s string) string {
 	}
 	return s
 }
+
+// Epic 24 T1: a read that starts past the end of the file printed `content: ""`
+// and `size: 0` and nothing else, which is exactly what an empty file prints. An
+// agent that resumed one offset too far, or asked for line 50 of a 3-line file,
+// concluded the file was empty. The read itself succeeded — the true remainder
+// IS empty — so it still exits 0, but the result must carry the file's real
+// extent and say the start was past the end.
+//
+// Fields are matched at line start: t.TempDir() puts the test name, and so
+// words like "past" and "end", into the printed path.
+func TestReadFilePastTheEndSaysSo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.txt")
+	if err := os.WriteFile(path, []byte("a\nb\nc\n"), 0o600); err != nil { // 6 bytes, 3 lines
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name      string
+		args      []string
+		extent    string // the field naming the file's real extent
+		wantValue string
+		absent    string // the other extent field, which must not appear
+	}{
+		{"offset beyond size", []string{"--start-offset", "999"}, "total_size", "6", "total_lines"},
+		// N == size is the same case: zero bytes remain, and it must not pass
+		// for an empty file either.
+		{"offset equal to size", []string{"--start-offset", "6"}, "total_size", "6", "total_lines"},
+		{"line start beyond last line", []string{"--line-start", "50"}, "total_lines", "3", "total_size"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"read-file", "--path", path}, tc.args...)
+			stdout, _, code := runCLI(t, args...)
+
+			if code != int(goaxi.ExitOK) && code != -1 {
+				t.Errorf("exit = %d, want ExitOK: the read succeeded and returned the true, empty remainder", code)
+			}
+			if !hasTOONField(stdout, tc.extent) {
+				t.Errorf("no %s field; an agent cannot tell this from an empty file:\n%s", tc.extent, stdout)
+			}
+			if hasTOONField(stdout, tc.absent) {
+				t.Errorf("%s emitted on a read that does not measure in those units:\n%s", tc.absent, stdout)
+			}
+			if !hasTOONField(stdout, "note") {
+				t.Errorf("no note saying the start is past the end:\n%s", stdout)
+			}
+			if !hasTOONField(stdout, "size") {
+				t.Errorf("size of what was returned (0) is missing:\n%s", stdout)
+			}
+			if hasTOONField(stdout, "truncated") || hasTOONField(stdout, "next_offset") {
+				t.Errorf("nothing remains past the end, so there is nothing to resume:\n%s", stdout)
+			}
+
+			// The values, through JSON, so the numbers are checked exactly.
+			jout, _, _ := runCLI(t, append([]string{"--format", "json"}, args...)...)
+			var got map[string]any
+			if err := json.Unmarshal([]byte(jout), &got); err != nil {
+				t.Fatalf("not one JSON document: %v\n%s", err, jout)
+			}
+			if v, _ := got[tc.extent].(float64); fmtNum(v) != tc.wantValue {
+				t.Errorf("%s = %v, want %s", tc.extent, got[tc.extent], tc.wantValue)
+			}
+			if v, ok := got["size"].(float64); !ok || v != 0 {
+				t.Errorf("size = %v, want 0", got["size"])
+			}
+			if note, _ := got["note"].(string); !strings.Contains(note, "past the end") {
+				t.Errorf("note = %q, want it to say the start is past the end", note)
+			}
+		})
+	}
+}
+
+// The other half of T1's contract: a read that starts INSIDE the file is
+// unchanged. No note and no extent field may leak onto an ordinary read, or
+// every consumer of a complete read sees new fields it never asked for.
+func TestReadFileInsideTheFileHasNoNote(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.txt")
+	if err := os.WriteFile(path, []byte("a\nb\nc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{
+		{"--start-offset", "5"}, // the last byte: one byte remains
+		{"--line-start", "3"},   // the last line
+		{"--line-start", "1", "--line-count", "1"},
+		{},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			stdout, _, _ := runCLI(t, append([]string{"read-file", "--path", path}, args...)...)
+			for _, f := range []string{"note", "total_lines", "total_size"} {
+				if hasTOONField(stdout, f) {
+					t.Errorf("%s emitted on a read inside the file:\n%s", f, stdout)
+				}
+			}
+		})
+	}
+}
+
+func fmtNum(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
