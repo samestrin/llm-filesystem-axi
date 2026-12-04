@@ -47,8 +47,11 @@ func GetDiskUsage(opts DiskUsageOptions) (*DiskUsageResult, error) {
 	var totalSize int64
 	var totalFiles, totalDirs int
 
-	err = filepath.Walk(normalizedPath, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
+	err = filepath.Walk(normalizedPath, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			if path == normalizedPath {
+				return fmt.Errorf("path is not readable: %w", walkErr)
+			}
 			return nil
 		}
 		if info.IsDir() {
@@ -61,7 +64,7 @@ func GetDiskUsage(opts DiskUsageOptions) (*DiskUsageResult, error) {
 	})
 
 	if err != nil {
-		return nil, fmt.Errorf("failed to calculate disk usage: %w", err)
+		return nil, err
 	}
 
 	return &DiskUsageResult{
@@ -118,8 +121,14 @@ func FindLargeFiles(opts FindLargeFilesOptions) (*FindLargeFilesResult, error) {
 	// Empty, not nil: nothing large renders as files[0]: / [], not null.
 	files := []LargeFileInfo{}
 
-	err = filepath.Walk(normalizedPath, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+	err = filepath.Walk(normalizedPath, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			if path == normalizedPath {
+				return fmt.Errorf("path is not readable: %w", walkErr)
+			}
+			return nil
+		}
+		if info.IsDir() {
 			return nil
 		}
 		if info.Size() >= opts.MinSize {
@@ -133,7 +142,7 @@ func FindLargeFiles(opts FindLargeFilesOptions) (*FindLargeFilesResult, error) {
 	})
 
 	if err != nil {
-		return nil, fmt.Errorf("failed to find large files: %w", err)
+		return nil, err
 	}
 
 	// Sort by size descending
