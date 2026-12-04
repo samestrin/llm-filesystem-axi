@@ -34,6 +34,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   line), a range clipped at the end carries `total_lines`, and all of them
   still exit `0`; a reversed `--start`/`--end` range and a `--start` without
   `--end` are usage errors that exit `2` and name the values.
+- **The text output of `write-file` and `search-and-replace` carries the
+  edit-lock note.** `write-file` no longer drops the `append lock not taken`
+  warning from its text output, which before made an unlocked `--append` read
+  as an ordinary serialized write, and `search-and-replace` prints each
+  distinct lock warning once per run instead of once per file.
 
 ## [1.1.3] - 2026-12-03
 
