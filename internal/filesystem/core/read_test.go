@@ -907,3 +907,33 @@ func TestExtractLinesPastTheEndOnEveryPath(t *testing.T) {
 		})
 	}
 }
+
+// Review of epic 24 T2: bufio.Scanner stops at a line longer than its 64 KiB
+// token limit and reports it only through Err(). Unchecked, the scan looked like
+// EOF, so the new annotation asserted a false count — `line 2 is past the end:
+// the file has 0 lines` on a 3-line file — and a range silently lost every line
+// after the long one, all with exit 0. A scan that did not finish must fail,
+// as readFileByLines already does, on every path: the --lines and range scans,
+// and the read-everything pass --context and --pattern use.
+func TestExtractLinesFailsOnAnUnscannableLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "long.txt")
+	body := "a\n" + strings.Repeat("x", 70*1024) + "\nc\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, opts := range map[string]ExtractLinesOptions{
+		"lines":              {Path: path, LineNumbers: []int{3}},
+		"range":              {Path: path, StartLine: 1, EndLine: 5},
+		"range with context": {Path: path, StartLine: 1, EndLine: 5, ContextLines: 1},
+		"pattern":            {Path: path, Pattern: "c"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := ExtractLines(opts)
+			if err == nil {
+				t.Fatalf("no error on a scan that stopped at a 70 KiB line: total_lines=%d note=%q content=%q",
+					res.TotalLines, res.Note, res.Content)
+			}
+		})
+	}
+}
