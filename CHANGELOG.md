@@ -20,6 +20,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`write-file --append` no longer loses its text to a concurrent edit.** It
   now takes the same lock as edits and `large-write-file --append`; before, an
   edit's rename could drop the appended text while both reported success.
+- **`get-disk-usage` and `find-large-files` fail on a missing or unreadable
+  path.** They used to report zero files and zero bytes, which looked like an
+  empty directory; they now exit 1 with `path is not readable: <reason>`. A
+  regular-file path is still accepted and counted.
 
 ## [1.1.3] - 2026-12-03
 
