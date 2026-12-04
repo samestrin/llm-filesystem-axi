@@ -8,11 +8,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- **`get-directory-tree` says what it could not read.** A subdirectory it could
-  not open used to appear as an empty directory, and a dangling symlink vanished
-  from a tree built with `--include-files`, with exit `0` either way. Both are now listed under `skipped`
-  with their path and reason, in a help line, and in the `--format text`
-  header. A directory at `--depth` is not read by design and is not a skip.
+- **`get-disk-usage`, `find-large-files` and `get-directory-tree` say what
+  they could not read.** They exit `1` on a missing or unreadable root, and
+  list unreadable entries below it under `skipped`, with the run still
+  exiting `0`.
 - **Concurrent edits to one file no longer lose each other's changes.** The
   read-transform-write cycle now holds the target directory's lock, so edits
   serialize instead of overwriting each other; when the lock cannot be taken,
@@ -20,15 +19,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`write-file --append` no longer loses its text to a concurrent edit.** It
   now takes the same lock as edits and `large-write-file --append`; before, an
   edit's rename could drop the appended text while both reported success.
-- **`get-disk-usage` and `find-large-files` fail on a missing or unreadable
-  path.** They used to report zero files and zero bytes, which looked like an
-  empty directory; they now exit 1 with `path is not readable: <reason>`. A
-  regular-file path is still accepted and counted.
-- **`get-disk-usage` and `find-large-files` list what they could not read.**
-  A directory below the path that they could not read was skipped without a
-  trace, so the totals looked complete. It is now listed under `skipped` with
-  its path and reason, plus a help line and a note in the text header. The run
-  still exits 0.
 - **`read-file` and `extract-lines` say when a request lands past the end of
   a file.** They used to print exactly the empty result an empty file prints;
   now a read or line request that returns nothing carries a `note` and the
