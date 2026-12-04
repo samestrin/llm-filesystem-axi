@@ -83,6 +83,8 @@ Search totals are exact: `--max-results` caps the list, not the count. Use `--ma
 | `sync-directories` | Copy a tree to a destination, with `--dry-run` to preview |
 | `list-allowed-directories` | Show the sandbox, if one is set |
 
+`get-disk-usage` and `find-large-files` fail on a missing or unreadable path. A directory below the path that they cannot read does not stop the walk: it is listed under `skipped`, with a count and `path: reason` entries, and the run exits `0`. Totals then cover only what was read. A walk that read everything has no `skipped` field.
+
 `extract-archive` limits decompression bombs with `--max-bytes` (default 1 GiB total) and `--max-entries` (default 100,000); either accepts `-1` for no limit. For example: `llm-filesystem extract-archive --archive file.zip --dest extracted --max-bytes 1048576 --max-entries 1000`.
 
 **Project setup**

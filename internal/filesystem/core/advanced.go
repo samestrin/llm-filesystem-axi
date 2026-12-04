@@ -27,6 +27,9 @@ type DiskUsageResult struct {
 	TotalSize  int64  `json:"total_size"`
 	TotalFiles int    `json:"total_files"`
 	TotalDirs  int    `json:"total_dirs"`
+	// Skipped lists what the walk could not read below the root. It is nil
+	// when nothing was skipped, so a clean total carries no marker.
+	Skipped *SkipReport `json:"skipped,omitempty"`
 }
 
 // GetDiskUsage calculates disk usage for a path
@@ -46,12 +49,14 @@ func GetDiskUsage(opts DiskUsageOptions) (*DiskUsageResult, error) {
 
 	var totalSize int64
 	var totalFiles, totalDirs int
+	var skipped SkipReport
 
 	err = filepath.Walk(normalizedPath, func(path string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			if path == normalizedPath {
 				return fmt.Errorf("path is not readable: %w", walkErr)
 			}
+			skipped.add(path, walkErr)
 			return nil
 		}
 		if info.IsDir() {
@@ -72,6 +77,7 @@ func GetDiskUsage(opts DiskUsageOptions) (*DiskUsageResult, error) {
 		TotalSize:  totalSize,
 		TotalFiles: totalFiles,
 		TotalDirs:  totalDirs,
+		Skipped:    skipped.report(),
 	}, nil
 }
 
@@ -96,6 +102,8 @@ type FindLargeFilesResult struct {
 	MinSize int64           `json:"min_size"`
 	Files   []LargeFileInfo `json:"files"`
 	Total   int             `json:"total"`
+	// Skipped is as in DiskUsageResult.
+	Skipped *SkipReport `json:"skipped,omitempty"`
 }
 
 // FindLargeFiles finds files larger than a minimum size
@@ -120,12 +128,14 @@ func FindLargeFiles(opts FindLargeFilesOptions) (*FindLargeFilesResult, error) {
 
 	// Empty, not nil: nothing large renders as files[0]: / [], not null.
 	files := []LargeFileInfo{}
+	var skipped SkipReport
 
 	err = filepath.Walk(normalizedPath, func(path string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			if path == normalizedPath {
 				return fmt.Errorf("path is not readable: %w", walkErr)
 			}
+			skipped.add(path, walkErr)
 			return nil
 		}
 		if info.IsDir() {
@@ -160,6 +170,7 @@ func FindLargeFiles(opts FindLargeFilesOptions) (*FindLargeFilesResult, error) {
 		MinSize: opts.MinSize,
 		Files:   files,
 		Total:   len(files),
+		Skipped: skipped.report(),
 	}, nil
 }
 
