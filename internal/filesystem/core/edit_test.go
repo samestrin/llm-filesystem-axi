@@ -1,8 +1,10 @@
 package core
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -349,5 +351,206 @@ func TestSearchAndReplaceDryRunLeavesFile(t *testing.T) {
 	got, _ := os.ReadFile(f)
 	if string(got) != original {
 		t.Errorf("dry run modified file: %q, want %q", got, original)
+	}
+}
+
+// search-and-replace's reported counts and per-file messages are what a caller
+// reads to learn what was written, so moving the edit lock to only the files
+// it writes (epic 26 T1) must leave them as they were. reportGolden is the
+// output of the code before that change (d59f971^), recorded verbatim for each
+// case, real and dry run. The one stated difference is applied in code, by
+// reportAfterT1, rather than baked into the golden: a dry run takes no lock,
+// so its preview no longer carries a lock note (epic 26 T2).
+var reportGolden = map[string]map[bool]string{
+	"matched": {
+		false: `files_modified=1 total_changes=2
+result m.txt changes=2 in_place=false message="Modified"
+file m.txt = "bar bar\n"
+file n.txt = "nothing\n"`,
+		true: `files_modified=1 total_changes=2
+result m.txt changes=2 in_place=false message="Would modify"
+file m.txt = "foo foo\n"
+file n.txt = "nothing\n"`,
+	},
+	"unmatched": {
+		false: `files_modified=0 total_changes=0
+file n.txt = "nothing\n"`,
+		true: `files_modified=0 total_changes=0
+file n.txt = "nothing\n"`,
+	},
+	"hard-link-skipped": {
+		false: `files_modified=1 total_changes=1
+result a.txt changes=1 in_place=false message="Modified"
+skipped b.txt reason="has 2 hard links, and the others may be outside the allowed directories; writing would change them too"
+file a.txt = "bar\n"
+file b.txt = "foo\n"`,
+		true: `files_modified=1 total_changes=1
+result a.txt changes=1 in_place=false message="Would modify"
+skipped b.txt reason="has 2 hard links, and the others may be outside the allowed directories; writing would change them too"
+file a.txt = "foo\n"
+file b.txt = "foo\n"`,
+	},
+	"unreadable": {
+		false: `files_modified=1 total_changes=1
+result ok.txt changes=1 in_place=false message="Modified"
+skipped gone.txt reason="open: no such file or directory"
+file ok.txt = "bar\n"`,
+		true: `files_modified=1 total_changes=1
+result ok.txt changes=1 in_place=false message="Would modify"
+skipped gone.txt reason="open: no such file or directory"
+file ok.txt = "foo\n"`,
+	},
+	"lock-unavailable": {
+		false: `files_modified=1 total_changes=1
+result f.txt changes=1 in_place=false message="Modified; edit lock not taken: open <dir>: permission denied"
+file f.txt = "bar\n"`,
+		true: `files_modified=1 total_changes=1
+result f.txt changes=1 in_place=false message="Would modify; edit lock not taken: open <dir>: permission denied"
+file f.txt = "foo\n"`,
+	},
+}
+
+// reportAfterT1 is today's report with the single difference epic 26 allows:
+// a dry-run preview drops its lock note, since no lock is taken. A real run
+// is returned unchanged.
+func reportAfterT1(today string, dryRun bool) string {
+	if !dryRun {
+		return today
+	}
+	lines := strings.Split(today, "\n")
+	for i, line := range lines {
+		if at := strings.Index(line, "; edit lock not taken"); at >= 0 && strings.HasPrefix(line, "result ") {
+			lines[i] = line[:at] + `"`
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// reportFixture lays out one case and returns the options to run, the
+// directory whose path the report shows as <dir>, and the regular files whose
+// content the report records.
+type reportFixture func(t *testing.T) (opts SearchReplaceOptions, dir string, files []string)
+
+var reportFixtures = map[string]reportFixture{
+	"matched": func(t *testing.T) (SearchReplaceOptions, string, []string) {
+		dir := t.TempDir()
+		writeReportFiles(t, dir, map[string]string{"m.txt": "foo foo\n", "n.txt": "nothing\n"})
+		return SearchReplaceOptions{Path: dir}, dir, []string{"m.txt", "n.txt"}
+	},
+	"unmatched": func(t *testing.T) (SearchReplaceOptions, string, []string) {
+		dir := t.TempDir()
+		writeReportFiles(t, dir, map[string]string{"n.txt": "nothing\n"})
+		return SearchReplaceOptions{Path: dir}, dir, []string{"n.txt"}
+	},
+	"hard-link-skipped": func(t *testing.T) (SearchReplaceOptions, string, []string) {
+		allowed, _, _ := skipFixture(t)
+		return SearchReplaceOptions{Path: allowed, AllowedDirs: []string{allowed}}, allowed, []string{"a.txt", "b.txt"}
+	},
+	"unreadable": func(t *testing.T) (SearchReplaceOptions, string, []string) {
+		dir := t.TempDir()
+		writeReportFiles(t, dir, map[string]string{"ok.txt": "foo\n"})
+		if err := os.Symlink("missing-target", filepath.Join(dir, "gone.txt")); err != nil {
+			t.Skipf("cannot create a symlink: %v", err)
+		}
+		return SearchReplaceOptions{Path: dir}, dir, []string{"ok.txt"}
+	},
+	// A write-only directory denies the open flock needs but still lets the
+	// file be read and replaced; the walk is given the file, since it cannot
+	// list the directory.
+	"lock-unavailable": func(t *testing.T) (SearchReplaceOptions, string, []string) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs Unix permission bits that are enforced")
+		}
+		dir := t.TempDir()
+		writeReportFiles(t, dir, map[string]string{"f.txt": "foo\n"})
+		if err := os.Chmod(dir, 0o333); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		return SearchReplaceOptions{Path: filepath.Join(dir, "f.txt")}, dir, []string{"f.txt"}
+	},
+}
+
+func writeReportFiles(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// renderReport prints the counts, each result and skip, and each file's
+// content after the run, with the fixture directory shown as <dir> so the
+// golden does not depend on the temp path. The lock note names the resolved
+// directory, so both spellings are replaced.
+func renderReport(t *testing.T, res *SearchReplaceResult, dir string, files []string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		resolved = dir
+	}
+	rel := func(s string) string {
+		s = strings.ReplaceAll(s, resolved, "<dir>")
+		s = strings.ReplaceAll(s, dir, "<dir>")
+		return strings.TrimPrefix(s, "<dir>"+string(filepath.Separator))
+	}
+	lines := []string{fmt.Sprintf("files_modified=%d total_changes=%d", res.FilesModified, res.TotalChanges)}
+	for _, r := range res.Results {
+		lines = append(lines, fmt.Sprintf("result %s changes=%d in_place=%t message=%q", rel(r.Path), r.Changes, r.InPlace, rel(r.Message)))
+	}
+	for _, s := range res.Skipped {
+		lines = append(lines, fmt.Sprintf("skipped %s reason=%q", rel(s.Path), rel(s.Reason)))
+	}
+	for _, name := range files {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("read %s after the run: %v", name, err)
+		}
+		lines = append(lines, fmt.Sprintf("file %s = %q", name, got))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestSearchAndReplaceReportMatchesTodayExceptTheDryRunLockNote(t *testing.T) {
+	for name, fixture := range reportFixtures {
+		for _, dryRun := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/dry_run=%t", name, dryRun), func(t *testing.T) {
+				opts, dir, files := fixture(t)
+				opts.Pattern, opts.Replacement, opts.DryRun = "foo", "bar", dryRun
+
+				res, err := SearchAndReplace(opts)
+				if err != nil {
+					t.Fatalf("SearchAndReplace: %v", err)
+				}
+				got := renderReport(t, res, dir, files)
+				if want := reportAfterT1(reportGolden[name][dryRun], dryRun); got != want {
+					t.Errorf("report differs from today's beyond the dry-run lock note\n got:\n%s\nwant:\n%s", got, want)
+				}
+			})
+		}
+	}
+}
+
+// reportAfterT1 must change only a dry run's lock note: if it touched a real
+// run, or anything else, the golden test above would allow more than the one
+// stated difference.
+func TestReportAfterT1ChangesOnlyTheDryRunLockNote(t *testing.T) {
+	for name, modes := range reportGolden {
+		for dryRun, today := range modes {
+			after := reportAfterT1(today, dryRun)
+			hadNote := strings.Contains(today, "lock not taken")
+			switch {
+			case !dryRun && after != today:
+				t.Errorf("%s real run: reportAfterT1 changed it:\n%s", name, after)
+			case dryRun && !hadNote && after != today:
+				t.Errorf("%s dry run without a lock note: reportAfterT1 changed it:\n%s", name, after)
+			case dryRun && hadNote && (strings.Contains(after, "lock not taken") || len(strings.Split(after, "\n")) != len(strings.Split(today, "\n"))):
+				t.Errorf("%s dry run: want only the lock note removed, got:\n%s", name, after)
+			}
+		}
+	}
+	if got := reportAfterT1(reportGolden["lock-unavailable"][true], true); !strings.Contains(got, `message="Would modify"`+"\n") {
+		t.Errorf("dry-run lock-unavailable after T1 = %q, want a plain \"Would modify\"", got)
 	}
 }
