@@ -116,12 +116,13 @@ func getDirectoryTreeCmd() *cobra.Command {
 				map[string][]string{"children": {"name", "is_dir", "size"}},
 				func() []string {
 					// This step describes the output rather than acting on a
-					// result, so it stays valid for an empty tree.
-					return []string{"Add --full for all fields (path, mode, timestamps, ...)."}
+					// result, so it stays valid for an empty tree. What the
+					// walk could not read leads, as it does for the searches.
+					return append(skippedHint(result.Skipped), "Add --full for all fields (path, mode, timestamps, ...).")
 				},
 				func() string {
 					var sb strings.Builder
-					sb.WriteString(fmt.Sprintf("Tree: %s\n", result.BasePath))
+					sb.WriteString(fmt.Sprintf("Tree: %s%s\n", result.BasePath, skippedNote(result.Skipped)))
 					sb.WriteString(fmt.Sprintf("Dirs: %d, Files: %d, Size: %d bytes\n\n",
 						result.TotalDirs, result.TotalFiles, result.TotalSize))
 					printTree(&sb, result.Tree, "", true)

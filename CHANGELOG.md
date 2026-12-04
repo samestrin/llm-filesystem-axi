@@ -8,6 +8,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`get-directory-tree` says what it could not read.** A subdirectory it could
+  not open used to appear as an empty directory, and a dangling symlink vanished
+  from a tree built with `--include-files`, with exit `0` either way. Both are now listed under `skipped`
+  with their path and reason, in a help line, and in the `--format text`
+  header. A directory at `--depth` is not read by design and is not a skip.
 - **Concurrent edits to one file no longer lose each other's changes.** The
   read-transform-write cycle now holds the target directory's lock, so edits
   serialize instead of overwriting each other; when the lock cannot be taken,
