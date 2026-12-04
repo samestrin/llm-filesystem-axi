@@ -41,7 +41,14 @@ func writeFileCmd() *cobra.Command {
 				if result.Created {
 					action = "Created"
 				}
-				return fmt.Sprintf("%s %s (%d bytes)", action, result.Path, result.Size)
+				msg := fmt.Sprintf("%s %s (%d bytes)", action, result.Path, result.Size)
+				// Text has no structured message field, so include every
+				// non-default message: an unlocked append must not look
+				// serialized.
+				if result.Message != "File written successfully" {
+					msg += "\n" + result.Message
+				}
+				return msg
 			})
 		},
 	}
