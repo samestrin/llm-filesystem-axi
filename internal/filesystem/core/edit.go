@@ -223,6 +223,18 @@ func replaceFile(path string, data []byte) (string, error) {
 	return writeFileAtomic(path, data, fileMode(info))
 }
 
+// editLockTaken is called each time an edit takes the edit lock, with the
+// lock held, so a test can count acquisitions or act as a writer that finished
+// just before.
+var editLockTaken = func() {}
+
+// lockEdit takes the parent-directory lock appends use, worded for an edit.
+func lockEdit(lockPath string) (unlock func(), lockNote string) {
+	unlock, note := lockAppend(lockPath)
+	editLockTaken()
+	return unlock, strings.Replace(note, "append lock not taken", "edit lock not taken", 1)
+}
+
 // modifyEditFile serializes the whole read-transform-write critical section on
 // the same parent-directory lock as appends. The transform returns write=false
 // for previews and unchanged content. It runs with the lock held, so backup
@@ -233,9 +245,8 @@ func modifyEditFile(path string, transform func(content string) (newContent stri
 	if resolved, resolveErr := ResolvePath(path); resolveErr == nil {
 		lockPath = resolved
 	}
-	unlock, note := lockAppend(lockPath)
+	unlock, lockNote := lockEdit(lockPath)
 	defer unlock()
-	lockNote = strings.Replace(note, "append lock not taken", "edit lock not taken", 1)
 
 	content, err := readReplaceFile(path)
 	if err != nil {
@@ -253,6 +264,51 @@ func modifyEditFile(path string, transform func(content string) (newContent stri
 		return "", lockNote, fmt.Errorf("failed to write file: %w", err)
 	}
 	return inPlace, lockNote, nil
+}
+
+// modifyEditFileIfChanged is modifyEditFile for search-and-replace, which
+// reads far more files than it writes. It reads and runs the transform
+// unlocked, and takes the lock only when the transform asks to write. Under
+// the lock it re-reads the file: if another writer changed it since, the
+// transform runs again on the fresh content and that result is the one
+// written, so the other writer's update is not lost. It returns the content
+// the result was computed from and the transform's output, so the caller
+// reports what was written, not what was first read. A transform that does
+// not write takes no lock and has no lock note.
+func modifyEditFileIfChanged(path string, transform func(content string) (newContent string, write bool, err error)) (content, newContent, inPlace, lockNote string, err error) {
+	first, err := readReplaceFile(path)
+	if err != nil {
+		return "", "", "", "", fmt.Errorf("failed to read file: %w", err)
+	}
+	content = string(first)
+	newContent, write, err := transform(content)
+	if err != nil || !write {
+		return content, newContent, "", "", err
+	}
+
+	lockPath := path
+	if resolved, resolveErr := ResolvePath(path); resolveErr == nil {
+		lockPath = resolved
+	}
+	unlock, lockNote := lockEdit(lockPath)
+	defer unlock()
+
+	fresh, err := readReplaceFile(path)
+	if err != nil {
+		return "", "", "", lockNote, fmt.Errorf("failed to read file: %w", err)
+	}
+	if string(fresh) != content {
+		content = string(fresh)
+		newContent, write, err = transform(content)
+		if err != nil || !write {
+			return content, newContent, "", lockNote, err
+		}
+	}
+	inPlace, err = replaceFile(path, []byte(newContent))
+	if err != nil {
+		return content, newContent, "", lockNote, fmt.Errorf("failed to write file: %w", err)
+	}
+	return content, newContent, inPlace, lockNote, nil
 }
 
 // refuseEditThroughHardLinks is refuseHardLinks for an edit, which has the
@@ -751,11 +807,9 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 			return nil
 		}
 
-		var contentStr, newContent string
-		inPlace, lockNote, err := modifyEditFile(filePath, func(content string) (string, bool, error) {
-			contentStr = content
-			newContent = replaceFn(contentStr)
-			if contentStr == newContent {
+		contentStr, newContent, inPlace, lockNote, err := modifyEditFileIfChanged(filePath, func(content string) (string, bool, error) {
+			newContent := replaceFn(content)
+			if content == newContent {
 				return newContent, false, nil
 			}
 
