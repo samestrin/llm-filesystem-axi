@@ -864,3 +864,46 @@ func TestReadFileLineStartPastTheEndNamesTheCount(t *testing.T) {
 		}
 	}
 }
+
+// Epic 24 T2: --context reads every line up front and extracts from that slice
+// rather than streaming, so the past-the-end check must hold on that path too.
+// total_lines is omitempty and vanishes at 0, so on an empty file the note has
+// to carry the count; a one-line file must not read "1 lines".
+func TestExtractLinesPastTheEndOnEveryPath(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	three := write("three.txt", "a\nb\nc\n")
+	empty := write("empty.txt", "")
+	one := write("one.txt", "only\n")
+
+	cases := []struct {
+		name      string
+		opts      ExtractLinesOptions
+		wantTotal int
+		wantNote  string
+	}{
+		{"range with context", ExtractLinesOptions{Path: three, StartLine: 5, EndLine: 6, ContextLines: 1}, 3, "lines 5-6 are past the end: the file has 3 lines"},
+		{"clipped with context", ExtractLinesOptions{Path: three, StartLine: 2, EndLine: 6, ContextLines: 1}, 3, ""},
+		{"lines with context", ExtractLinesOptions{Path: three, LineNumbers: []int{9}, ContextLines: 1}, 3, "line 9 is past the end: the file has 3 lines"},
+		{"single-line range", ExtractLinesOptions{Path: three, StartLine: 4, EndLine: 4}, 3, "line 4 is past the end: the file has 3 lines"},
+		{"empty file", ExtractLinesOptions{Path: empty, StartLine: 1, EndLine: 2}, 0, "lines 1-2 are past the end: the file has 0 lines"},
+		{"one-line file", ExtractLinesOptions{Path: one, LineNumbers: []int{2, 5}}, 1, "lines 2, 5 are past the end: the file has 1 line"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := ExtractLines(tc.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.TotalLines != tc.wantTotal || res.Note != tc.wantNote {
+				t.Errorf("total_lines = %d note = %q, want %d and %q", res.TotalLines, res.Note, tc.wantTotal, tc.wantNote)
+			}
+		})
+	}
+}

@@ -349,3 +349,131 @@ func TestReadFileInsideTheFileHasNoNote(t *testing.T) {
 }
 
 func fmtNum(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// Epic 24 T2: extract-lines printed `lines: 0` and `content: ""` for a range
+// past the end, a reversed range and --start without --end alike. An agent
+// could not tell "the file has only 3 lines" from "my range was backwards" from
+// "I forgot --end". The two malformed invocations are now usage errors (exit 2)
+// naming what is wrong; a range past the end still succeeds — the lines really
+// do not exist — but carries total_lines so the agent can re-aim.
+func TestExtractLinesUsageErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.txt")
+	if err := os.WriteFile(path, []byte("a\nb\nc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		args []string
+		want []string // every one must appear in the error
+	}{
+		{"reversed range", []string{"--start", "7", "--end", "2"}, []string{"7", "2", "--start", "--end"}},
+		{"start without end", []string{"--start", "2"}, []string{"--end is required with --start"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, code := runCLI(t, append([]string{"extract-lines", "--path", path}, tc.args...)...)
+			if code != int(goaxi.ExitUsage) {
+				t.Errorf("exit = %d, want ExitUsage (%d): the invocation is wrong, not the file", code, goaxi.ExitUsage)
+			}
+			out := stdout + stderr
+			for _, w := range tc.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("error does not name %q:\n%s", w, out)
+				}
+			}
+			if hasTOONField(stdout, "content") {
+				t.Errorf("a usage error printed a result:\n%s", stdout)
+			}
+		})
+	}
+
+	// Both ends are inclusive, so --start equal to --end is one line, not an
+	// empty or reversed range.
+	t.Run("start equal to end is one line", func(t *testing.T) {
+		jout, _, code := runCLI(t, "--format", "json", "extract-lines", "--path", path, "--start", "2", "--end", "2")
+		if code != int(goaxi.ExitOK) && code != -1 {
+			t.Errorf("exit = %d, want ExitOK", code)
+		}
+		var got map[string]any
+		if err := json.Unmarshal([]byte(jout), &got); err != nil {
+			t.Fatalf("not one JSON document: %v\n%s", err, jout)
+		}
+		if got["content"] != "2: b\n" || got["lines"] != float64(1) {
+			t.Errorf("content = %q lines = %v, want line 2 alone", got["content"], got["lines"])
+		}
+	})
+}
+
+// The past-the-end half of T2. Each case pins exactly which of total_lines and
+// note appear: a wholly-past request gets both (nothing came back, so it needs
+// saying); a clipped range gets total_lines alone (it returned real lines, and
+// the count says where the file stopped); anything with every requested line
+// present gets neither, so an ordinary extract is byte-for-byte what it was.
+func TestExtractLinesPastTheEnd(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.txt")
+	if err := os.WriteFile(path, []byte("a\nb\nc\n"), 0o600); err != nil { // 3 lines
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name        string
+		args        []string
+		wantContent string
+		wantTotal   bool
+		wantNote    bool
+	}{
+		{"wholly past", []string{"--start", "50", "--end", "60"}, "", true, true},
+		{"clipped", []string{"--start", "2", "--end", "60"}, "2: b\n3: c\n", true, false},
+		{"lines all past", []string{"--lines", "7,9"}, "", true, true},
+		// At least one requested line exists: no annotation at all.
+		{"lines partly inside", []string{"--lines", "3,9"}, "3: c\n", false, false},
+		{"lines fully inside", []string{"--lines", "1,3"}, "1: a\n3: c\n", false, false},
+		{"range fully inside", []string{"--start", "1", "--end", "3"}, "1: a\n2: b\n3: c\n", false, false},
+		// The last line exactly: not clipped.
+		{"range ending on the last line", []string{"--start", "3", "--end", "3"}, "3: c\n", false, false},
+		// A pattern that matches nothing is an empty answer, not a past-the-end one.
+		{"empty pattern match", []string{"--pattern", "zzz"}, "", false, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"extract-lines", "--path", path}, tc.args...)
+			stdout, _, code := runCLI(t, args...)
+			if code != int(goaxi.ExitOK) && code != -1 {
+				t.Errorf("exit = %d, want ExitOK: the read succeeded", code)
+			}
+			if got := hasTOONField(stdout, "total_lines"); got != tc.wantTotal {
+				t.Errorf("total_lines present = %v, want %v:\n%s", got, tc.wantTotal, stdout)
+			}
+			if got := hasTOONField(stdout, "note"); got != tc.wantNote {
+				t.Errorf("note present = %v, want %v:\n%s", got, tc.wantNote, stdout)
+			}
+
+			jout, _, _ := runCLI(t, append([]string{"--format", "json"}, args...)...)
+			var got map[string]any
+			if err := json.Unmarshal([]byte(jout), &got); err != nil {
+				t.Fatalf("not one JSON document: %v\n%s", err, jout)
+			}
+			if got["content"] != tc.wantContent {
+				t.Errorf("content = %q, want %q", got["content"], tc.wantContent)
+			}
+			if tc.wantTotal && got["total_lines"] != float64(3) {
+				t.Errorf("total_lines = %v, want 3", got["total_lines"])
+			}
+			if tc.wantNote {
+				if note, _ := got["note"].(string); !strings.Contains(note, "the file has 3 lines") {
+					t.Errorf("note = %q, want it to say the file has 3 lines", note)
+				}
+			}
+			// Nothing else may leak onto the result.
+			for k := range got {
+				switch k {
+				case "path", "content", "lines", "total_lines", "note":
+				default:
+					t.Errorf("unexpected field %q in %v", k, got)
+				}
+			}
+		})
+	}
+}
