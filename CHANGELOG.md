@@ -6,6 +6,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **`search-and-replace` locks only the files it writes.** It reads and
+  matches without the edit lock, so a run over a tree no longer blocks other
+  writers on the files it leaves unchanged; it takes the lock only for a file
+  it writes, re-running the replacement on the content it reads under the lock
+  so a concurrent update is not lost, and a dry run takes no lock.
+
 ### Fixed
 
 - **`get-disk-usage`, `find-large-files` and `get-directory-tree` say what
