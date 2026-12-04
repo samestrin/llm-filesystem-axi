@@ -724,6 +724,15 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 		}
 	}
 
+	// A scan stops at a line longer than its token limit and says so only here.
+	// Unchecked, that looked like EOF: the count below became a false file
+	// length and the lines after the long one vanished, all with exit 0. This
+	// one check covers the read-everything pass too: scanner is still that
+	// scan's, or was replaced by a rescan that stops at the same line.
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("error reading file: %w", err)
+	}
+
 	res := &ExtractLinesResult{
 		Path:    path,
 		Content: result.String(),
