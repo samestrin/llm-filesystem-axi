@@ -223,6 +223,18 @@ func replaceFile(path string, data []byte) (string, error) {
 	return writeFileAtomic(path, data, fileMode(info))
 }
 
+// editLockTaken is called each time an edit takes the edit lock, with the
+// lock held, so a test can count acquisitions or act as a writer that finished
+// just before.
+var editLockTaken = func() {}
+
+// lockEdit takes the parent-directory lock appends use, worded for an edit.
+func lockEdit(lockPath string) (unlock func(), lockNote string) {
+	unlock, note := lockAppend(lockPath)
+	editLockTaken()
+	return unlock, strings.Replace(note, "append lock not taken", "edit lock not taken", 1)
+}
+
 // modifyEditFile serializes the whole read-transform-write critical section on
 // the same parent-directory lock as appends. The transform returns write=false
 // for previews and unchanged content. It runs with the lock held, so backup
@@ -233,9 +245,8 @@ func modifyEditFile(path string, transform func(content string) (newContent stri
 	if resolved, resolveErr := ResolvePath(path); resolveErr == nil {
 		lockPath = resolved
 	}
-	unlock, note := lockAppend(lockPath)
+	unlock, lockNote := lockEdit(lockPath)
 	defer unlock()
-	lockNote = strings.Replace(note, "append lock not taken", "edit lock not taken", 1)
 
 	content, err := readReplaceFile(path)
 	if err != nil {
