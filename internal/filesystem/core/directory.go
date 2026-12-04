@@ -289,6 +289,10 @@ func stripBasePath(node *TreeNode, basePath string) {
 	}
 }
 
+// treeReadDir is os.ReadDir for buildTree. It is a variable so a test can hand
+// buildTree an entry whose Info fails, a race a real filesystem cannot stage.
+var treeReadDir = os.ReadDir
+
 func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, pattern string, totalDirs, totalFiles *int, totalSize *int64, skipped *SkipReport) (*TreeNode, error) {
 	info, err := os.Stat(path)
 	if err != nil {

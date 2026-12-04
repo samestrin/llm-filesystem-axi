@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -320,5 +322,40 @@ func TestGetDirectoryTreeReportsDanglingSymlink(t *testing.T) {
 	}
 	if res.Skipped == nil || res.Skipped.Count != 1 || !strings.HasPrefix(res.Skipped.Paths[0], link+": ") {
 		t.Fatalf("skipped = %+v, want the dangling symlink %s", res.Skipped, link)
+	}
+}
+
+// vanishedEntry is a directory entry whose Info fails, as one does when the
+// entry is removed between ReadDir and Info.
+type vanishedEntry struct{ name string }
+
+func (e vanishedEntry) Name() string      { return e.name }
+func (e vanishedEntry) IsDir() bool       { return false }
+func (e vanishedEntry) Type() fs.FileMode { return 0 }
+func (e vanishedEntry) Info() (fs.FileInfo, error) {
+	return nil, &fs.PathError{Op: "lstat", Path: e.name, Err: fs.ErrNotExist}
+}
+
+// An entry whose Info failed was dropped with a bare continue, so it vanished
+// from the tree with no trace. It must be listed under skipped by its full
+// path. A real filesystem cannot stage that race, so treeReadDir is swapped.
+func TestGetDirectoryTreeReportsEntryInfoFailure(t *testing.T) {
+	root := t.TempDir()
+	orig := treeReadDir
+	t.Cleanup(func() { treeReadDir = orig })
+	treeReadDir = func(path string) ([]os.DirEntry, error) {
+		if path != root {
+			return nil, errors.New("unexpected read of " + path)
+		}
+		return []os.DirEntry{vanishedEntry{name: "gone"}}, nil
+	}
+
+	res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root, IncludeFiles: true})
+	if err != nil {
+		t.Fatalf("GetDirectoryTree: %v", err)
+	}
+	want := filepath.Join(root, "gone") + ": lstat: "
+	if res.Skipped == nil || res.Skipped.Count != 1 || !strings.HasPrefix(res.Skipped.Paths[0], want) {
+		t.Fatalf("skipped = %+v, want one entry starting %q", res.Skipped, want)
 	}
 }
