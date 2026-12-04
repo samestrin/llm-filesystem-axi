@@ -395,22 +395,7 @@ func searchAndReplaceCmd() *cobra.Command {
 			}
 			OutputResultAXI(result, nil, func() []string {
 				return notWrittenSteps(result.Skipped)
-			}, func() string {
-				msg := fmt.Sprintf("Modified %d files, %d total changes",
-					result.FilesModified, result.TotalChanges)
-				if dryRun {
-					msg = "[DRY RUN] " + msg
-				}
-				for _, file := range result.Results {
-					msg = appendEditLockWarning(msg, file.Message)
-				}
-				// The paths and reasons reach text through the help line, as
-				// search's skipped does.
-				if n := len(result.Skipped); n > 0 {
-					msg += fmt.Sprintf(" (%d skipped)", n)
-				}
-				return msg
-			})
+			}, func() string { return searchReplaceText(result) })
 
 			// Nothing written and a regular file or directory could not be read
 			// or written (including a matched hard-link refusal) is still an
@@ -439,6 +424,24 @@ func searchAndReplaceCmd() *cobra.Command {
 	cmd.MarkFlagRequired("replacement")
 
 	return cmd
+}
+
+// searchReplaceText is search-and-replace's text output.
+func searchReplaceText(result *core.SearchReplaceResult) string {
+	msg := fmt.Sprintf("Modified %d files, %d total changes",
+		result.FilesModified, result.TotalChanges)
+	if result.DryRun {
+		msg = "[DRY RUN] " + msg
+	}
+	for _, file := range result.Results {
+		msg = appendEditLockWarning(msg, file.Message)
+	}
+	// The paths and reasons reach text through the help line, as search's
+	// skipped does.
+	if n := len(result.Skipped); n > 0 {
+		msg += fmt.Sprintf(" (%d skipped)", n)
+	}
+	return msg
 }
 
 // notWrittenSteps is the help line for the matched files search-and-replace
