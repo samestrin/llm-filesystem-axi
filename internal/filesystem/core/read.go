@@ -58,6 +58,12 @@ type ReadFileOptions struct {
 // between the two is the size hint AXI principle 3 asks for. NextOffset is the
 // exact --start-offset that resumes where this read stopped, so the agent does
 // no arithmetic. All three are omitempty: their absence means a complete read.
+//
+// A read that starts at or past the end returns size 0, which on its own reads
+// as an empty file. Note says the start was past the end, and TotalSize (byte
+// offset) or TotalLines (line start) gives the file's real extent, so the agent
+// can tell the two apart and re-aim without another round trip. Both are absent
+// on any read that starts inside the file.
 type ReadFileResult struct {
 	Path       string `json:"path"`
 	Content    string `json:"content"`
@@ -65,7 +71,9 @@ type ReadFileResult struct {
 	Lines      int    `json:"lines,omitempty"`
 	Truncated  bool   `json:"truncated,omitempty"`
 	TotalSize  int64  `json:"total_size,omitempty"`
+	TotalLines int    `json:"total_lines,omitempty"`
 	NextOffset int64  `json:"next_offset,omitempty"`
+	Note       string `json:"note,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
 
@@ -133,11 +141,11 @@ func ReadFile(opts ReadFileOptions) (*ReadFileResult, error) {
 	}
 
 	var content string
-	var lines int
+	var lines, scanned int
 
 	switch {
 	case lineRangeRead:
-		content, lines, err = readFileByLines(path, opts.LineStart, opts.LineCount)
+		content, lines, scanned, err = readFileByLines(path, opts.LineStart, opts.LineCount)
 	case byteWindowRead:
 		content, err = readFileByBytes(path, opts.StartOffset, byteBudget)
 		lines = strings.Count(content, "\n")
@@ -183,7 +191,31 @@ func ReadFile(opts ReadFileOptions) (*ReadFileResult, error) {
 		res.NextOffset = int64(opts.StartOffset) + int64(len(content))
 	}
 
+	// A start past the end is still a successful read — the remainder really is
+	// empty — but size 0 alone is what an empty file prints. Say so, and give
+	// the extent in the unit the caller asked in. An offset equal to the size
+	// is the same case: no bytes remain.
+	switch {
+	case byteWindowRead && opts.StartOffset > 0 && int64(opts.StartOffset) >= totalSize:
+		res.TotalSize = totalSize
+		res.Note = fmt.Sprintf("offset %d is past the end: the file is %s", opts.StartOffset, countOf(int(totalSize), "byte"))
+	case lineRangeRead && opts.LineStart > scanned:
+		// scanned is the full line count here: the scan only stops early once
+		// it has returned a line, and it returned none. The count is in the
+		// note as well because total_lines is omitted when it is 0.
+		res.TotalLines = scanned
+		res.Note = fmt.Sprintf("line %d is past the end: the file has %s", opts.LineStart, countOf(scanned, "line"))
+	}
+
 	return res, nil
+}
+
+// countOf renders n with its noun, so a one-line file is not "1 lines".
+func countOf(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // fitToBudget returns the largest prefix of s whose estimated JSON size is
@@ -271,10 +303,13 @@ func readEntireFile(path string) (string, int, error) {
 	return string(content), lines, nil
 }
 
-func readFileByLines(path string, startLine, lineCount int) (string, int, error) {
+// readFileByLines returns the requested lines, how many were returned, and how
+// many lines the scan read before it stopped. When no line was returned the scan
+// ran to the end, so the last count is the file's line count.
+func readFileByLines(path string, startLine, lineCount int) (string, int, int, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", 0, fmt.Errorf("failed to open file: %w", err)
+		return "", 0, 0, fmt.Errorf("failed to open file: %w", err)
 	}
 	defer file.Close()
 
@@ -301,10 +336,10 @@ func readFileByLines(path string, startLine, lineCount int) (string, int, error)
 	}
 
 	if err := scanner.Err(); err != nil {
-		return "", 0, fmt.Errorf("error reading file: %w", err)
+		return "", 0, 0, fmt.Errorf("error reading file: %w", err)
 	}
 
-	return result.String(), linesRead, nil
+	return result.String(), linesRead, currentLine, nil
 }
 
 // readFileByBytes returns up to maxSize bytes starting at startOffset, or
@@ -558,11 +593,15 @@ type ExtractLinesOptions struct {
 	AllowedDirs  []string
 }
 
-// ExtractLinesResult represents the result of extracting lines
+// ExtractLinesResult represents the result of extracting lines.
+//
+// Note is omitempty, and present only when the result needs saying in words —
+// the same field ReadFileResult carries for a read past the end.
 type ExtractLinesResult struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
 	Lines   int    `json:"lines"`
+	Note    string `json:"note,omitempty"`
 }
 
 // ExtractLines extracts specific lines from a file
