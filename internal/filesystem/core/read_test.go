@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -831,5 +832,35 @@ func TestReadMultipleFilesTotalSizeWhenEveryPathExists(t *testing.T) {
 	}
 	if res.TotalSize != 100000 || res.Failed != 0 {
 		t.Errorf("total_size = %d failed = %d, want 100000 and 0", res.TotalSize, res.Failed)
+	}
+}
+
+// Epic 24 T1: total_lines is omitempty, so on an empty file it cannot carry the
+// count — 0 vanishes. The note must still say the file has no lines, or a
+// --line-start 1 on an empty file is indistinguishable from line 1 being blank.
+// A one-line file is checked too, so the note never says "1 lines".
+func TestReadFileLineStartPastTheEndNamesTheCount(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		body, want string
+		start      int
+	}{
+		{"", "line 1 is past the end: the file has 0 lines", 1},
+		{"only\n", "line 2 is past the end: the file has 1 line", 2},
+	} {
+		path := filepath.Join(dir, fmt.Sprintf("f%d.txt", tc.start))
+		if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res, err := ReadFile(ReadFileOptions{Path: path, LineStart: tc.start})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Note != tc.want {
+			t.Errorf("note = %q, want %q", res.Note, tc.want)
+		}
+		if res.Size != 0 || res.Content != "" {
+			t.Errorf("size = %d content = %q, want an empty remainder", res.Size, res.Content)
+		}
 	}
 }

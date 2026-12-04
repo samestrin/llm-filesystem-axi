@@ -230,6 +230,10 @@ type GetDirectoryTreeResult struct {
 	TotalDirs  int       `json:"total_dirs"`
 	TotalFiles int       `json:"total_files"`
 	TotalSize  int64     `json:"total_size"`
+	// Skipped lists what the walk could not read below the root. It is nil
+	// when nothing was skipped, so a clean tree carries no marker. A directory
+	// at the depth limit is not read by design and is not a skip.
+	Skipped *SkipReport `json:"skipped,omitempty"`
 }
 
 // GetDirectoryTree gets the directory tree structure
@@ -255,8 +259,9 @@ func GetDirectoryTree(opts GetDirectoryTreeOptions) (*GetDirectoryTreeResult, er
 
 	var totalDirs, totalFiles int
 	var totalSize int64
+	var skipped SkipReport
 
-	root, err := buildTree(normalizedPath, 0, maxDepth, opts.ShowHidden, opts.IncludeFiles, opts.Pattern, &totalDirs, &totalFiles, &totalSize)
+	root, err := buildTree(normalizedPath, 0, maxDepth, opts.ShowHidden, opts.IncludeFiles, opts.Pattern, &totalDirs, &totalFiles, &totalSize, &skipped)
 	if err != nil {
 		return nil, err
 	}
@@ -272,6 +277,7 @@ func GetDirectoryTree(opts GetDirectoryTreeOptions) (*GetDirectoryTreeResult, er
 		TotalDirs:  totalDirs,
 		TotalFiles: totalFiles,
 		TotalSize:  totalSize,
+		Skipped:    skipped.report(),
 	}, nil
 }
 
@@ -283,7 +289,11 @@ func stripBasePath(node *TreeNode, basePath string) {
 	}
 }
 
-func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, pattern string, totalDirs, totalFiles *int, totalSize *int64) (*TreeNode, error) {
+// treeReadDir is os.ReadDir for buildTree. It is a variable so a test can hand
+// buildTree an entry whose Info fails, a race a real filesystem cannot stage.
+var treeReadDir = os.ReadDir
+
+func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, pattern string, totalDirs, totalFiles *int, totalSize *int64, skipped *SkipReport) (*TreeNode, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to stat: %w", err)
@@ -308,11 +318,14 @@ func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, 
 		return node, nil
 	}
 
-	entries, err := os.ReadDir(path)
+	entries, err := treeReadDir(path)
 	if err != nil {
 		if depth == 0 {
 			return nil, fmt.Errorf("path is not readable: %w", err)
 		}
+		// The directory stays in the tree, but it is not empty as far as
+		// anyone knows, so say it was not read (epic 23 T4).
+		skipped.add(path, err)
 		return node, nil
 	}
 
@@ -326,6 +339,7 @@ func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, 
 
 		entryInfo, err := entry.Info()
 		if err != nil {
+			skipped.add(filepath.Join(path, name), err)
 			continue
 		}
 
@@ -343,8 +357,10 @@ func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, 
 		}
 
 		childPath := filepath.Join(path, name)
-		child, err := buildTree(childPath, depth+1, maxDepth, showHidden, includeFiles, pattern, totalDirs, totalFiles, totalSize)
+		child, err := buildTree(childPath, depth+1, maxDepth, showHidden, includeFiles, pattern, totalDirs, totalFiles, totalSize, skipped)
 		if err != nil {
+			// A dangling symlink lands here: lstat saw it, stat cannot.
+			skipped.add(childPath, err)
 			continue
 		}
 

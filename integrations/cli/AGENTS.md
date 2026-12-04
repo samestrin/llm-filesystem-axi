@@ -52,6 +52,8 @@ Every command takes `--help`. Run `llm-filesystem` with no arguments to see the 
 | `list-directory` | List a directory, with filtering, sorting and pagination |
 | `get-directory-tree` | Tree overview to a given `--depth` |
 
+`get-directory-tree` lists what it could not read below the root under `skipped`, with a count and `path: reason` entries, and still exits `0`; with `--include-files` a dangling symlink is listed there too, and a directory at `--depth` is not read by design so it is not a skip. An unreadable root is an error. A fully readable tree has no `skipped` field.
+
 **Search**
 
 | Command | Use it for |

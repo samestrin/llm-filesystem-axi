@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -226,4 +228,134 @@ func keysOf(m map[string]interface{}) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// lockedDir makes a mode-000 directory under parent, or skips the test when the
+// caller can still read it (root ignores permission bits).
+func lockedDir(t *testing.T, parent, name string) string {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root can read a mode-000 directory")
+	}
+	p := filepath.Join(parent, name)
+	if err := os.Mkdir(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p, 0o755) })
+	if _, err := os.ReadDir(p); err == nil {
+		t.Skip("running as a user that can read a mode-000 directory")
+	}
+	return p
+}
+
+// Epic 23 T4: a subdirectory the walk could not read sat in the tree as an
+// empty directory and the command exited 0, so a partial tree read as a whole
+// one. It must be listed under skipped, with its path and the reason.
+func TestGetDirectoryTreeReportsUnreadableSubdirectory(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "ok"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	locked := lockedDir(t, root, "locked")
+
+	res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root})
+	if err != nil {
+		t.Fatalf("GetDirectoryTree: %v", err)
+	}
+	if res.Skipped == nil || res.Skipped.Count != 1 || len(res.Skipped.Paths) != 1 {
+		t.Fatalf("skipped = %+v, want exactly the locked directory", res.Skipped)
+	}
+	if !strings.HasPrefix(res.Skipped.Paths[0], locked+": ") || !strings.Contains(res.Skipped.Paths[0], "permission denied") {
+		t.Errorf("skipped entry = %q, want %s: <permission denied>", res.Skipped.Paths[0], locked)
+	}
+}
+
+// A fully readable tree must carry no skipped field at all, so a clean walk
+// is not marked as partial.
+func TestGetDirectoryTreeCleanTreeHasNoSkipped(t *testing.T) {
+	res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: mkTree(t), IncludeFiles: true})
+	if err != nil {
+		t.Fatalf("GetDirectoryTree: %v", err)
+	}
+	if res.Skipped != nil {
+		t.Errorf("skipped = %+v, want nil for a readable tree", res.Skipped)
+	}
+	js, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(js), `"skipped"`) {
+		t.Errorf("json carries a skipped field for a readable tree: %s", js)
+	}
+}
+
+// A directory at --depth is deliberately not read, so it is not something the
+// walk failed to read. Counting it would flag every depth-limited tree.
+func TestGetDirectoryTreeDepthLimitIsNotSkipped(t *testing.T) {
+	root := t.TempDir()
+	lockedDir(t, root, "locked")
+
+	res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root, MaxDepth: 1})
+	if err != nil {
+		t.Fatalf("GetDirectoryTree: %v", err)
+	}
+	if res.Skipped != nil {
+		t.Errorf("skipped = %+v, want nil: the locked directory sits at the depth limit", res.Skipped)
+	}
+}
+
+// A dangling symlink was dropped from the tree with no trace while
+// get-disk-usage counted it. Its failed stat must be listed under skipped.
+func TestGetDirectoryTreeReportsDanglingSymlink(t *testing.T) {
+	root := t.TempDir()
+	link := filepath.Join(root, "dangling")
+	if err := os.Symlink(filepath.Join(root, "missing"), link); err != nil {
+		t.Skip("cannot create symlinks")
+	}
+
+	res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root, IncludeFiles: true})
+	if err != nil {
+		t.Fatalf("GetDirectoryTree: %v", err)
+	}
+	if res.Skipped == nil || res.Skipped.Count != 1 || !strings.HasPrefix(res.Skipped.Paths[0], link+": ") {
+		t.Fatalf("skipped = %+v, want the dangling symlink %s", res.Skipped, link)
+	}
+}
+
+// vanishedEntry is a directory entry whose Info fails, as one does when the
+// entry is removed between ReadDir and Info.
+type vanishedEntry struct{ name string }
+
+func (e vanishedEntry) Name() string      { return e.name }
+func (e vanishedEntry) IsDir() bool       { return false }
+func (e vanishedEntry) Type() fs.FileMode { return 0 }
+func (e vanishedEntry) Info() (fs.FileInfo, error) {
+	return nil, &fs.PathError{Op: "lstat", Path: e.name, Err: fs.ErrNotExist}
+}
+
+// An entry whose Info failed was dropped with a bare continue, so it vanished
+// from the tree with no trace. It must be listed under skipped by its full
+// path. A real filesystem cannot stage that race, so treeReadDir is swapped.
+func TestGetDirectoryTreeReportsEntryInfoFailure(t *testing.T) {
+	root := t.TempDir()
+	orig := treeReadDir
+	t.Cleanup(func() { treeReadDir = orig })
+	treeReadDir = func(path string) ([]os.DirEntry, error) {
+		if path != root {
+			return nil, errors.New("unexpected read of " + path)
+		}
+		return []os.DirEntry{vanishedEntry{name: "gone"}}, nil
+	}
+
+	res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root, IncludeFiles: true})
+	if err != nil {
+		t.Fatalf("GetDirectoryTree: %v", err)
+	}
+	want := filepath.Join(root, "gone") + ": lstat: "
+	if res.Skipped == nil || res.Skipped.Count != 1 || !strings.HasPrefix(res.Skipped.Paths[0], want) {
+		t.Fatalf("skipped = %+v, want one entry starting %q", res.Skipped, want)
+	}
 }
