@@ -426,15 +426,23 @@ func searchAndReplaceCmd() *cobra.Command {
 	return cmd
 }
 
-// searchReplaceText is search-and-replace's text output.
+// searchReplaceText is search-and-replace's text output. Every file written
+// under one unlocked directory carries the same lock note, so a warning line
+// already printed is skipped: it used to repeat once per file (epic 25 T2).
 func searchReplaceText(result *core.SearchReplaceResult) string {
 	msg := fmt.Sprintf("Modified %d files, %d total changes",
 		result.FilesModified, result.TotalChanges)
 	if result.DryRun {
 		msg = "[DRY RUN] " + msg
 	}
+	printed := map[string]bool{}
 	for _, file := range result.Results {
-		msg = appendEditLockWarning(msg, file.Message)
+		warning := appendEditLockWarning("", file.Message)
+		if warning == "" || printed[warning] {
+			continue
+		}
+		printed[warning] = true
+		msg += warning
 	}
 	// The paths and reasons reach text through the help line, as search's
 	// skipped does.
