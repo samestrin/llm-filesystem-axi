@@ -318,7 +318,7 @@ func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, 
 		return node, nil
 	}
 
-	entries, err := os.ReadDir(path)
+	entries, err := treeReadDir(path)
 	if err != nil {
 		if depth == 0 {
 			return nil, fmt.Errorf("path is not readable: %w", err)
