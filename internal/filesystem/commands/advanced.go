@@ -34,10 +34,16 @@ func getDiskUsageCmd() *cobra.Command {
 				OutputError(err)
 				return
 			}
-			OutputResult(result, func() string {
-				return fmt.Sprintf("Path: %s\nTotal Size: %d bytes\nFiles: %d\nDirectories: %d",
-					result.Path, result.TotalSize, result.TotalFiles, result.TotalDirs)
-			})
+			OutputResultAXI(result, nil,
+				func() []string {
+					// A total over a tree the walk could not fully read is a
+					// lower bound, so say what it left out.
+					return skippedHint(result.Skipped)
+				},
+				func() string {
+					return fmt.Sprintf("Path: %s%s\nTotal Size: %d bytes\nFiles: %d\nDirectories: %d",
+						result.Path, skippedNote(result.Skipped), result.TotalSize, result.TotalFiles, result.TotalDirs)
+				})
 		},
 	}
 
@@ -73,10 +79,12 @@ func findLargeFilesCmd() *cobra.Command {
 					// rather than leaving an empty list with no next step.
 					// At --min-size 0 there are no files at all, and lowering the
 					// threshold would only repeat the same empty answer.
+					// What was not read leads, ahead of every other step: with
+					// nothing found it is the likeliest reason why.
+					steps := skippedHint(result.Skipped)
 					if result.Total > 0 {
-						return nil
+						return steps
 					}
-					var steps []string
 					if result.MinSize > 0 {
 						steps = append(steps, fmt.Sprintf("Lower the threshold: --min-size is %d bytes", result.MinSize))
 					}
@@ -84,8 +92,8 @@ func findLargeFilesCmd() *cobra.Command {
 				},
 				func() string {
 					var sb strings.Builder
-					sb.WriteString(fmt.Sprintf("Found %d files >= %d bytes in %s\n\n",
-						result.Total, result.MinSize, result.Path))
+					sb.WriteString(fmt.Sprintf("Found %d files >= %d bytes in %s%s\n\n",
+						result.Total, result.MinSize, result.Path, skippedNote(result.Skipped)))
 					for _, f := range result.Files {
 						sb.WriteString(fmt.Sprintf("%s  %d bytes  %s\n", f.Path, f.Size, f.ModTime))
 					}

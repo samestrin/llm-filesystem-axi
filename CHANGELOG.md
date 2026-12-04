@@ -24,6 +24,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   path.** They used to report zero files and zero bytes, which looked like an
   empty directory; they now exit 1 with `path is not readable: <reason>`. A
   regular-file path is still accepted and counted.
+- **`get-disk-usage` and `find-large-files` list what they could not read.**
+  A directory below the path that they could not read was skipped without a
+  trace, so the totals looked complete. It is now listed under `skipped` with
+  its path and reason, plus a help line and a note in the text header. The run
+  still exits 0.
 
 ## [1.1.3] - 2026-12-03
 

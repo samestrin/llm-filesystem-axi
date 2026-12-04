@@ -73,8 +73,10 @@ func assertUnreadableRoot(t *testing.T, res any, err error) {
 }
 
 // Only the root's own failure is fatal. An unreadable directory below a
-// readable root must not abort the whole walk; reporting those is left to a
-// later change, so until then the readable files are still counted.
+// readable root must not abort the whole walk, and must not vanish either: both
+// walks dropped it with a bare return nil, so a total over a tree they could not
+// fully read answered as if it had (epic 23 T3). The readable files are still
+// counted, and the locked directory is named in Skipped.
 func TestSizeWalksSurviveAnUnreadableSubdirectory(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("running as root; permission bits would not be enforced")
@@ -105,6 +107,7 @@ func TestSizeWalksSurviveAnUnreadableSubdirectory(t *testing.T) {
 		if res.TotalFiles != 1 || res.TotalSize != int64(len(content)) {
 			t.Errorf("result = %+v, want the one readable file counted", res)
 		}
+		assertSkippedOnly(t, res.Skipped, locked)
 	})
 
 	t.Run("find-large-files", func(t *testing.T) {
@@ -115,7 +118,47 @@ func TestSizeWalksSurviveAnUnreadableSubdirectory(t *testing.T) {
 		if res.Total != 1 || len(res.Files) != 1 || res.Files[0].Path != file {
 			t.Errorf("result = %+v, want the one readable file listed", res)
 		}
+		assertSkippedOnly(t, res.Skipped, locked)
 	})
+}
+
+// assertSkippedOnly checks that s names exactly one skipped entry, path, with a
+// reason after it.
+func assertSkippedOnly(t *testing.T, s *SkipReport, path string) {
+	t.Helper()
+	if s == nil {
+		t.Fatalf("skipped is nil; want %s reported as not read", path)
+	}
+	if s.Count != 1 || len(s.Paths) != 1 || !strings.HasPrefix(s.Paths[0], path+": ") {
+		t.Errorf("skipped = %+v, want exactly %s: <reason>", s, path)
+	}
+}
+
+// The other half: a walk that read everything carries no Skipped, so a clean
+// total is not marked as partial.
+func TestSizeWalksOnAReadableTreeSkipNothing(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sub", "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	du, err := GetDiskUsage(DiskUsageOptions{Path: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if du.Skipped != nil {
+		t.Errorf("get-disk-usage skipped = %+v on a readable tree, want nil", du.Skipped)
+	}
+	lf, err := FindLargeFiles(FindLargeFilesOptions{Path: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lf.Skipped != nil {
+		t.Errorf("find-large-files skipped = %+v on a readable tree, want nil", lf.Skipped)
+	}
 }
 
 // Root validation must not copy search-files' rejection of regular files:
