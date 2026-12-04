@@ -82,6 +82,8 @@ An edit or a `large-write-file` of a file with more than one hard link, or in a 
 | `list-directory` | List directory contents | `llm-filesystem list-directory --path /tmp` |
 | `get-directory-tree` | Get directory tree | `llm-filesystem get-directory-tree --path /tmp --depth 3` |
 
+`get-directory-tree` lists what it could not read below the root under `skipped`, with a count and `path: reason` entries, and still exits `0`; with `--include-files` a dangling symlink is listed there too, and a directory at `--depth` is not read by design so it is not a skip. An unreadable root is an error. A fully readable tree has no `skipped` field.
+
 ### Search Operations
 
 | Command | Description | Example |
