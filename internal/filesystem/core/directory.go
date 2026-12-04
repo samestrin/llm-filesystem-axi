@@ -230,6 +230,10 @@ type GetDirectoryTreeResult struct {
 	TotalDirs  int       `json:"total_dirs"`
 	TotalFiles int       `json:"total_files"`
 	TotalSize  int64     `json:"total_size"`
+	// Skipped lists what the walk could not read below the root. It is nil
+	// when nothing was skipped, so a clean tree carries no marker. A directory
+	// at the depth limit is not read by design and is not a skip.
+	Skipped *SkipReport `json:"skipped,omitempty"`
 }
 
 // GetDirectoryTree gets the directory tree structure
