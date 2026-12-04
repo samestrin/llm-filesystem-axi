@@ -19,6 +19,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`write-file --append` no longer loses its text to a concurrent edit.** It
   now takes the same lock as edits and `large-write-file --append`; before, an
   edit's rename could drop the appended text while both reported success.
+- **`read-file` and `extract-lines` say when a request lands past the end of
+  a file.** They used to print exactly the empty result an empty file prints;
+  now a read or line request that returns nothing carries a `note` and the
+  file's real extent (`total_size` for a byte offset, `total_lines` for a
+  line), a range clipped at the end carries `total_lines`, and all of them
+  still exit `0`; a reversed `--start`/`--end` range and a `--start` without
+  `--end` are usage errors that exit `2` and name the values.
 
 ## [1.1.3] - 2026-12-03
 

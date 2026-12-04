@@ -44,6 +44,10 @@ A read larger than the size budget is **truncated, not refused**. The result car
 
 `--full` returns everything, which for a large file means holding a multiple of it in memory while it is read, marshalled and encoded. Above roughly 10 MB the guidance stops suggesting `--full` and offers the windowed resume instead — reading in windows is bounded, whatever the file size.
 
+A read that starts at or past the end of the file still succeeds — the remainder really is empty — but it no longer prints the empty result an empty file prints: the result carries a `note` saying the start is past the end and the file's real extent, `total_size` for a `--start-offset` and `total_lines` for a `--line-start`, and exits `0`. A read that starts inside the file carries neither `note` nor `total_lines`.
+
+`extract-lines` makes two malformed invocations usage errors, exit `2`, with nothing read: `--start` greater than `--end` (the error names both values), and a `--start` without `--end` (`--end is required with --start`). `--start` equal to `--end` is one line: both ends are inclusive. A request that runs past the last line still exits `0` with the lines that exist: a range or `--lines` request that returns no line adds `total_lines` and a `note` that the file has fewer, a range clipped at the end adds `total_lines` alone, and a request that found at least one requested line adds neither. A pattern match with no hits adds neither: an empty answer is not a past-the-end one.
+
 `read-multiple-files` shares one budget across the files requested, allocating it in order, so the files asked for first come back whole. Anything past the budget is never opened and is counted in `skipped`; `success + failed + skipped` always accounts for every path given.
 
 ### Writing Files
