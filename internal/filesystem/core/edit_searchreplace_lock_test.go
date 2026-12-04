@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -154,5 +155,37 @@ func TestSearchAndReplaceWritesNothingWhenTheFreshContentNoLongerMatches(t *test
 	}
 	if res.FilesModified != 0 || res.TotalChanges != 0 || len(res.Results) != 0 || len(res.Skipped) != 0 {
 		t.Errorf("result = %+v, want no modification, change, result or skip reported", res)
+	}
+}
+
+// A file that cannot be read again under the lock must not be written from
+// the unlocked read, which may be stale: it is listed under skipped with the
+// read error, and no result claims a change.
+func TestSearchAndReplaceSkipsAFileItCannotRereadUnderTheLock(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "f.txt")
+	if err := os.WriteFile(path, []byte("foo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	previous := editLockTaken
+	editLockTaken = func() {
+		if err := os.Remove(path); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { editLockTaken = previous })
+
+	res, err := SearchAndReplace(SearchReplaceOptions{Path: dir, Pattern: "foo", Replacement: "bar"})
+	if err != nil {
+		t.Fatalf("SearchAndReplace: %v", err)
+	}
+	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+		t.Errorf("stat after replace = %v, want the file still absent: nothing may be written from the stale read", statErr)
+	}
+	if res.FilesModified != 0 || res.TotalChanges != 0 || len(res.Results) != 0 {
+		t.Errorf("result = %+v, want no modification or change reported", res)
+	}
+	if len(res.Skipped) != 1 || res.Skipped[0].Path != path || !strings.Contains(res.Skipped[0].Reason, "no such file") {
+		t.Errorf("skipped = %+v, want %s listed with the re-read error", res.Skipped, path)
 	}
 }
