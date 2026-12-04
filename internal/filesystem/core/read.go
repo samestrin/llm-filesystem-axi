@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -597,17 +599,33 @@ type ExtractLinesOptions struct {
 //
 // Note is omitempty, and present only when the result needs saying in words —
 // the same field ReadFileResult carries for a read past the end.
+//
+// TotalLines is the file's line count, set only when the request ran past the
+// last line: with Note when nothing requested exists, alone when a range was
+// clipped. Both are absent whenever every requested line exists, and for a
+// pattern search, whose empty answer is not a past-the-end one.
 type ExtractLinesResult struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
-	Lines   int    `json:"lines"`
-	Note    string `json:"note,omitempty"`
+	Path       string `json:"path"`
+	Content    string `json:"content"`
+	Lines      int    `json:"lines"`
+	TotalLines int    `json:"total_lines,omitempty"`
+	Note       string `json:"note,omitempty"`
 }
 
 // ExtractLines extracts specific lines from a file
 func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 	if opts.Path == "" {
 		return nil, usageErrorf("path is required")
+	}
+	// Both used to fall through to an empty result that printed exactly like a
+	// range past the end. Neither is a question about the file, so neither is
+	// worth reading it for. --start equal to --end is one line: both ends are
+	// inclusive.
+	if opts.StartLine > 0 && opts.EndLine <= 0 {
+		return nil, usageErrorf("--end is required with --start")
+	}
+	if opts.StartLine > 0 && opts.StartLine > opts.EndLine {
+		return nil, usageErrorf("--start %d is greater than --end %d", opts.StartLine, opts.EndLine)
 	}
 
 	// Validate path
@@ -706,9 +724,66 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 		}
 	}
 
-	return &ExtractLinesResult{
+	// A scan stops at a line longer than its token limit and says so only here.
+	// Unchecked, that looked like EOF: the count below became a false file
+	// length and the lines after the long one vanished, all with exit 0. This
+	// one check covers the read-everything pass too: scanner is still that
+	// scan's, or was replaced by a rescan that stops at the same line.
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("error reading file: %w", err)
+	}
+
+	res := &ExtractLinesResult{
 		Path:    path,
 		Content: result.String(),
 		Lines:   linesExtracted,
-	}, nil
+	}
+
+	// The file's line count. The streaming scans reach the end whenever the
+	// request runs past it — the --lines scan always does, and the range scan
+	// stops early only after passing --end — so currentLine is the full count
+	// exactly when it is needed here.
+	total := currentLine
+	if allLines != nil {
+		total = len(allLines)
+	}
+
+	switch {
+	case len(opts.LineNumbers) > 0:
+		// Only when nothing came back: a partly-present --lines returns real
+		// lines, each numbered, so the missing ones are already visible.
+		if linesExtracted == 0 && slices.Max(opts.LineNumbers) > total {
+			res.TotalLines = total
+			res.Note = fmt.Sprintf("%s past the end: the file has %s", requestedLines(opts.LineNumbers), countOf(total, "line"))
+		}
+	case opts.StartLine > 0 && opts.EndLine > total:
+		res.TotalLines = total
+		if linesExtracted == 0 {
+			// Not in total_lines alone: it is omitted when the file has 0 lines.
+			res.Note = fmt.Sprintf("%s past the end: the file has %s", requestedRange(opts.StartLine, opts.EndLine), countOf(total, "line"))
+		}
+	}
+
+	return res, nil
+}
+
+// requestedRange names a --start/--end range with its verb, so a one-line
+// range reads "line 4 is" rather than "lines 4-4 are".
+func requestedRange(start, end int) string {
+	if start == end {
+		return fmt.Sprintf("line %d is", start)
+	}
+	return fmt.Sprintf("lines %d-%d are", start, end)
+}
+
+// requestedLines names a --lines list, in the order given, with its verb.
+func requestedLines(lines []int) string {
+	if len(lines) == 1 {
+		return fmt.Sprintf("line %d is", lines[0])
+	}
+	parts := make([]string, len(lines))
+	for i, ln := range lines {
+		parts[i] = strconv.Itoa(ln)
+	}
+	return "lines " + strings.Join(parts, ", ") + " are"
 }
