@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -353,12 +354,14 @@ func GetFileInfo(opts GetFileInfoOptions) (*GetFileInfoResult, error) {
 	}
 
 	// The stat error is kept for a path that is not a dangling link, so a
-	// missing file reports exactly what it did before.
+	// missing file reports exactly what it did before. Only a missing target
+	// makes a link dangling: a loop or an unreachable target stays an error,
+	// or the link's own size and mode would be reported as the file's.
 	info, statErr := os.Stat(normalizedPath)
 	linfo, lstatErr := os.Lstat(normalizedPath)
 	isLink := lstatErr == nil && linfo.Mode()&os.ModeSymlink != 0
 	if statErr != nil {
-		if !isLink {
+		if !isLink || !errors.Is(statErr, fs.ErrNotExist) {
 			return nil, fmt.Errorf("failed to stat: %w", statErr)
 		}
 		info = linfo
