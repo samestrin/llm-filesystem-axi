@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -330,9 +331,14 @@ type GetFileInfoResult struct {
 	IsDir    bool   `json:"is_dir"`
 	Mode     string `json:"mode"`
 	Modified string `json:"modified"`
+	Symlink  bool   `json:"symlink,omitempty"`
+	Target   string `json:"target,omitempty"`
 }
 
-// GetFileInfo gets detailed information about a file or directory
+// GetFileInfo gets detailed information about a file or directory. For a
+// symlink it describes what the link resolves to and names the link and its
+// raw target; a dangling link is described by its own lstat info rather than
+// reported as missing.
 func GetFileInfo(opts GetFileInfoOptions) (*GetFileInfoResult, error) {
 	if opts.Path == "" {
 		return nil, usageErrorf("path is required")
@@ -347,19 +353,37 @@ func GetFileInfo(opts GetFileInfoOptions) (*GetFileInfoResult, error) {
 		return nil, err
 	}
 
-	info, err := os.Stat(normalizedPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to stat: %w", err)
+	// The stat error is kept for a path that is not a dangling link, so a
+	// missing file reports exactly what it did before. Only a missing target
+	// makes a link dangling: a loop or an unreachable target stays an error,
+	// or the link's own size and mode would be reported as the file's.
+	info, statErr := os.Stat(normalizedPath)
+	linfo, lstatErr := os.Lstat(normalizedPath)
+	isLink := lstatErr == nil && linfo.Mode()&os.ModeSymlink != 0
+	if statErr != nil {
+		if !isLink || !errors.Is(statErr, fs.ErrNotExist) {
+			return nil, fmt.Errorf("failed to stat: %w", statErr)
+		}
+		info = linfo
 	}
 
-	return &GetFileInfoResult{
+	result := &GetFileInfoResult{
 		Path:     normalizedPath,
 		Name:     info.Name(),
 		Size:     info.Size(),
 		IsDir:    info.IsDir(),
 		Mode:     info.Mode().String(),
 		Modified: info.ModTime().Format(time.RFC3339),
-	}, nil
+	}
+	if isLink {
+		target, err := os.Readlink(normalizedPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read link: %w", err)
+		}
+		result.Symlink = true
+		result.Target = target
+	}
+	return result, nil
 }
 
 // CreateDirectoryOptions contains input parameters for CreateDirectory
