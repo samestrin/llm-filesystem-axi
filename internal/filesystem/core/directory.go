@@ -220,9 +220,12 @@ func sortEntries(entries []DirectoryEntry, sortBy string, reverse bool) {
 
 // TreeNode represents a node in the directory tree
 type TreeNode struct {
-	Name     string      `json:"name"`
-	Path     string      `json:"path"`
-	IsDir    bool        `json:"is_dir"`
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	IsDir bool   `json:"is_dir"`
+	// Type is "symlink" for a link, which the tree shows as a leaf and does
+	// not follow. It is empty for a file or directory.
+	Type     string      `json:"type,omitempty"`
 	Size     int64       `json:"size,omitempty"`
 	Children []*TreeNode `json:"children,omitempty"`
 }
@@ -351,6 +354,26 @@ func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, 
 			continue
 		}
 
+		// A link is shown as a leaf and never followed, so a link back to an
+		// ancestor cannot loop and nothing behind a link is counted (epic 28
+		// T3). A directory or dangling link always shows; a file link is a
+		// file to the filters below.
+		if entry.Type()&os.ModeSymlink != 0 {
+			childPath := filepath.Join(path, name)
+			if target, err := os.Stat(childPath); err == nil && !target.IsDir() {
+				if !includeFiles {
+					continue
+				}
+				if pattern != "" {
+					if matched, _ := filepath.Match(pattern, name); !matched {
+						continue
+					}
+				}
+			}
+			node.Children = append(node.Children, &TreeNode{Name: name, Path: childPath, Type: "symlink"})
+			continue
+		}
+
 		entryInfo, err := entry.Info()
 		if err != nil {
 			skipped.add(filepath.Join(path, name), err)
@@ -373,7 +396,7 @@ func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, 
 		childPath := filepath.Join(path, name)
 		child, err := buildTree(childPath, depth+1, maxDepth, showHidden, includeFiles, pattern, totalDirs, totalFiles, totalSize, skipped)
 		if err != nil {
-			// A dangling symlink lands here: lstat saw it, stat cannot.
+			// The entry vanished or changed between ReadDir and stat.
 			skipped.add(childPath, err)
 			continue
 		}

@@ -121,7 +121,7 @@ func getDirectoryTreeCmd() *cobra.Command {
 				return
 			}
 			OutputResultAXI(result,
-				map[string][]string{"children": {"name", "is_dir", "size"}},
+				map[string][]string{"children": {"name", "is_dir", "type", "size"}},
 				func() []string {
 					// This step describes the output rather than acting on a
 					// result, so it stays valid for an empty tree. What the
@@ -162,6 +162,8 @@ func printTree(sb *strings.Builder, node *core.TreeNode, prefix string, isLast b
 	sb.WriteString(prefix + connector + node.Name)
 	if node.IsDir {
 		sb.WriteString("/")
+	} else if node.Type == "symlink" {
+		sb.WriteString(" (symlink)")
 	}
 	sb.WriteString("\n")
 
