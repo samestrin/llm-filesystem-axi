@@ -107,6 +107,13 @@ func TestSizeWalksSurviveAnUnreadableSubdirectory(t *testing.T) {
 		if res.TotalFiles != 1 || res.TotalSize != int64(len(content)) {
 			t.Errorf("result = %+v, want the one readable file counted", res)
 		}
+		// The locked directory was seen, only its contents were not: it is a
+		// directory under root like any other, so it counts as well as being
+		// listed under Skipped. It used to be listed but left out of
+		// total_dirs (epic 27 T1), unlike get-directory-tree, which counts it.
+		if res.TotalDirs != 2 {
+			t.Errorf("total_dirs = %d, want 2 (root and the locked directory)", res.TotalDirs)
+		}
 		assertSkippedOnly(t, res.Skipped, locked)
 	})
 
