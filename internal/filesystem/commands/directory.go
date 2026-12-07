@@ -39,42 +39,8 @@ func listDirectoryCmd() *cobra.Command {
 			}
 			OutputResultAXI(result,
 				map[string][]string{"items": {"name", "type", "size_readable"}},
-				func() []string {
-					// Nothing was listed, so there is nothing to read. Point at
-					// the reasons a directory looks empty when it is not, each
-					// only when it applies: an unfiltered listing used to offer
-					// "remove --pattern" to a caller who never passed one,
-					// which is a help line they cannot act on (AC10).
-					if result.Total == 0 {
-						steps := []string{
-							"Include hidden entries: llm-filesystem list-directory --path " + result.Path + " --show-hidden",
-						}
-						if pattern != "" {
-							steps = append(steps, "Drop the filter: remove --pattern to list everything.")
-						}
-						return steps
-					}
-					return []string{
-						"Read a listed file: llm-filesystem read-file --path <path>",
-						"Add --full for all fields (path, mode, timestamps, ...).",
-					}
-				},
-				func() string {
-					var sb strings.Builder
-					sb.WriteString(fmt.Sprintf("Directory: %s (%d entries)\n\n", result.Path, result.Total))
-					for _, e := range result.Items {
-						typeIndicator := " "
-						if e.IsDir {
-							typeIndicator = "/"
-						}
-						sb.WriteString(fmt.Sprintf("%s%s  %d  %s\n",
-							e.Name, typeIndicator, e.Size, e.Modified))
-					}
-					if result.TotalPages > 0 {
-						sb.WriteString(fmt.Sprintf("\nPage %d/%d", result.Page, result.TotalPages))
-					}
-					return sb.String()
-				})
+				func() []string { return listDirectoryHelp(result, pattern) },
+				func() string { return listDirectoryText(result) })
 		},
 	}
 
@@ -88,6 +54,48 @@ func listDirectoryCmd() *cobra.Command {
 	cmd.MarkFlagRequired("path")
 
 	return cmd
+}
+
+// listDirectoryHelp is list-directory's help lines. pattern is the --pattern
+// flag, offered for removal only when it was passed.
+func listDirectoryHelp(result *core.ListDirectoryResult, pattern string) []string {
+	// Nothing was listed, so there is nothing to read. Point at
+	// the reasons a directory looks empty when it is not, each
+	// only when it applies: an unfiltered listing used to offer
+	// "remove --pattern" to a caller who never passed one,
+	// which is a help line they cannot act on (AC10). An entry
+	// it could not stat comes first, since that, not a hidden
+	// file, may be why the listing is short (epic 28 T1).
+	steps := skippedHint(result.Skipped)
+	if result.Total == 0 {
+		steps = append(steps,
+			"Include hidden entries: llm-filesystem list-directory --path "+result.Path+" --show-hidden")
+		if pattern != "" {
+			steps = append(steps, "Drop the filter: remove --pattern to list everything.")
+		}
+		return steps
+	}
+	return append(steps,
+		"Read a listed file: llm-filesystem read-file --path <path>",
+		"Add --full for all fields (path, mode, timestamps, ...).")
+}
+
+// listDirectoryText is list-directory's text format.
+func listDirectoryText(result *core.ListDirectoryResult) string {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Directory: %s (%d entries)%s\n\n", result.Path, result.Total, skippedNote(result.Skipped)))
+	for _, e := range result.Items {
+		typeIndicator := " "
+		if e.IsDir {
+			typeIndicator = "/"
+		}
+		sb.WriteString(fmt.Sprintf("%s%s  %d  %s\n",
+			e.Name, typeIndicator, e.Size, e.Modified))
+	}
+	if result.TotalPages > 0 {
+		sb.WriteString(fmt.Sprintf("\nPage %d/%d", result.Page, result.TotalPages))
+	}
+	return sb.String()
 }
 
 func getDirectoryTreeCmd() *cobra.Command {
