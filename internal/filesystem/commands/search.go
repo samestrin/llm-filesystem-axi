@@ -205,7 +205,7 @@ func contentCutNote(cut bool) string {
 	return " (content truncated: lines ending in …[truncated] are not whole)"
 }
 
-// skippedHint is the help line for what a search could not read, in the form
+// skippedHint is the help line for what a walk could not read, in the form
 // the archive commands use for failures. It is empty when nothing was skipped,
 // so a clean search carries no marker (epic 14 T2).
 func skippedHint(s *core.SkipReport) []string {

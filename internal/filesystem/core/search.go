@@ -49,7 +49,7 @@ type SearchFilesResult struct {
 	Skipped *SkipReport `json:"skipped,omitempty"`
 }
 
-// SkipReport is what a search could not read. A walk error and an unopenable
+// SkipReport is what a walk could not read. A walk error and an unopenable
 // file were each dropped with no trace, so a search over a tree it could not
 // fully read answered as if it had (epic 14 T2). Count is exact; Paths is a
 // sample of at most maxPlannedPaths "path: reason" lines, as failures is.
