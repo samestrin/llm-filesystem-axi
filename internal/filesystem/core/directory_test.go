@@ -307,21 +307,160 @@ func TestGetDirectoryTreeDepthLimitIsNotSkipped(t *testing.T) {
 	}
 }
 
-// A dangling symlink was dropped from the tree with no trace while
-// get-disk-usage counted it. Its failed stat must be listed under skipped.
-func TestGetDirectoryTreeReportsDanglingSymlink(t *testing.T) {
+// A dangling symlink was dropped from the tree with no trace (epic 23), then
+// listed under skipped as if the walk had failed to read it. It was read: it
+// is a link to nothing, so it is a symlink leaf and nothing is skipped
+// (epic 28 T3).
+func TestGetDirectoryTreeShowsDanglingSymlinkAsLeaf(t *testing.T) {
 	root := t.TempDir()
 	link := filepath.Join(root, "dangling")
 	if err := os.Symlink(filepath.Join(root, "missing"), link); err != nil {
 		t.Skip("cannot create symlinks")
 	}
 
-	res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root, IncludeFiles: true})
-	if err != nil {
-		t.Fatalf("GetDirectoryTree: %v", err)
+	for _, includeFiles := range []bool{false, true} {
+		res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root, IncludeFiles: includeFiles})
+		if err != nil {
+			t.Fatalf("include-files=%v: GetDirectoryTree: %v", includeFiles, err)
+		}
+		if res.Skipped != nil {
+			t.Errorf("include-files=%v: skipped = %+v, want nil: a dangling link is not unreadable", includeFiles, res.Skipped)
+		}
+		if len(res.Tree.Children) != 1 {
+			t.Fatalf("include-files=%v: children = %+v, want the one link", includeFiles, res.Tree.Children)
+		}
+		c := res.Tree.Children[0]
+		if c.Name != "dangling" || c.Type != "symlink" || c.IsDir {
+			t.Errorf("include-files=%v: child = %+v, want dangling as a symlink with is_dir false", includeFiles, c)
+		}
+		if res.TotalDirs != 1 || res.TotalFiles != 0 {
+			t.Errorf("include-files=%v: total_dirs=%d total_files=%d, want 1 and 0: a link is not counted", includeFiles, res.TotalDirs, res.TotalFiles)
+		}
 	}
-	if res.Skipped == nil || res.Skipped.Count != 1 || !strings.HasPrefix(res.Skipped.Paths[0], link+": ") {
-		t.Fatalf("skipped = %+v, want the dangling symlink %s", res.Skipped, link)
+}
+
+// symlinkTree builds root/{real/inner.txt, live -> real, dangling -> missing,
+// up -> root}. live and up are directory links; up points at an ancestor, so a
+// walk that follows it loops until the depth limit.
+func symlinkTree(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "real", "inner.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{
+		"live":     filepath.Join(root, "real"),
+		"dangling": filepath.Join(root, "missing"),
+		"up":       root,
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skip("cannot create symlinks")
+		}
+	}
+	return root
+}
+
+// collectNodes flattens a tree into the nodes found at each relative path.
+func collectNodes(n *TreeNode, out map[string][]*TreeNode) {
+	out[n.Path] = append(out[n.Path], n)
+	for _, c := range n.Children {
+		collectNodes(c, out)
+	}
+}
+
+// get-directory-tree followed a directory link, so a link back to an ancestor
+// walked the tree again until the depth limit and counted every repeat in
+// total_dirs, and without --include-files every link vanished. Each link must
+// appear exactly once as an unfollowed symlink leaf, uncounted, in both modes.
+func TestGetDirectoryTreeShowsDirectoryLinksAsUnfollowedLeaves(t *testing.T) {
+	root := symlinkTree(t)
+
+	for _, includeFiles := range []bool{false, true} {
+		res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root, IncludeFiles: includeFiles})
+		if err != nil {
+			t.Fatalf("include-files=%v: GetDirectoryTree: %v", includeFiles, err)
+		}
+		nodes := map[string][]*TreeNode{}
+		collectNodes(res.Tree, nodes)
+
+		for _, name := range []string{"live", "dangling", "up"} {
+			got := nodes[name]
+			if len(got) != 1 {
+				t.Errorf("include-files=%v: %s appears %d times, want once", includeFiles, name, len(got))
+				continue
+			}
+			n := got[0]
+			if n.Type != "symlink" || n.IsDir || len(n.Children) != 0 {
+				t.Errorf("include-files=%v: %s = %+v, want an unfollowed symlink leaf", includeFiles, name, n)
+			}
+		}
+		for path := range nodes {
+			if strings.HasPrefix(path, "live/") || strings.HasPrefix(path, "up/") {
+				t.Errorf("include-files=%v: walked through a link to %s", includeFiles, path)
+			}
+		}
+		if res.TotalDirs != 2 {
+			t.Errorf("include-files=%v: total_dirs = %d, want 2 (root and real): a link is not a directory", includeFiles, res.TotalDirs)
+		}
+		wantFiles := 0
+		if includeFiles {
+			wantFiles = 1 // real/inner.txt
+		}
+		if res.TotalFiles != wantFiles {
+			t.Errorf("include-files=%v: total_files = %d, want %d", includeFiles, res.TotalFiles, wantFiles)
+		}
+		if res.Skipped != nil {
+			t.Errorf("include-files=%v: skipped = %+v, want nil", includeFiles, res.Skipped)
+		}
+		if real := nodes["real"]; len(real) != 1 || real[0].Type != "" {
+			t.Errorf("include-files=%v: real = %+v, want one plain directory with no type", includeFiles, real)
+		}
+	}
+}
+
+// A file link is a file as far as the tree's filters go: hidden without
+// --include-files and subject to --pattern. With them, it is a symlink leaf
+// that does not count toward total_files or total_size.
+func TestGetDirectoryTreeFileLinkFollowsFileFilters(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "data.txt")
+	if err := os.WriteFile(target, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, "alias.txt")); err != nil {
+		t.Skip("cannot create symlinks")
+	}
+
+	res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tree.Children) != 0 {
+		t.Errorf("without include-files: children = %+v, want none: a file link is a file", res.Tree.Children)
+	}
+
+	res, err = GetDirectoryTree(GetDirectoryTreeOptions{Path: root, IncludeFiles: true, Pattern: "alias*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tree.Children) != 1 || res.Tree.Children[0].Name != "alias.txt" ||
+		res.Tree.Children[0].Type != "symlink" || res.Tree.Children[0].IsDir {
+		t.Fatalf("pattern alias*: children = %+v, want only alias.txt as a symlink", res.Tree.Children)
+	}
+	if res.TotalFiles != 0 || res.TotalSize != 0 {
+		t.Errorf("total_files=%d total_size=%d, want 0 and 0: the link is not counted", res.TotalFiles, res.TotalSize)
+	}
+
+	res, err = GetDirectoryTree(GetDirectoryTreeOptions{Path: root, IncludeFiles: true, Pattern: "data*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tree.Children) != 1 || res.Tree.Children[0].Name != "data.txt" {
+		t.Errorf("pattern data*: children = %+v, want only data.txt", res.Tree.Children)
 	}
 }
 
@@ -353,6 +492,81 @@ func TestGetDirectoryTreeReportsEntryInfoFailure(t *testing.T) {
 	res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root, IncludeFiles: true})
 	if err != nil {
 		t.Fatalf("GetDirectoryTree: %v", err)
+	}
+	want := filepath.Join(root, "gone") + ": lstat: "
+	if res.Skipped == nil || res.Skipped.Count != 1 || !strings.HasPrefix(res.Skipped.Paths[0], want) {
+		t.Fatalf("skipped = %+v, want one entry starting %q", res.Skipped, want)
+	}
+}
+
+// A symlink was listed as type file because de.Info() is an lstat, which is
+// neither a directory nor anything else the old two-way switch knew. A
+// directory link read as a file, and a dangling one as a readable-looking
+// file. Each must say symlink, and total must count all three.
+func TestListDirectoryNamesSymlinks(t *testing.T) {
+	dir := mkTree(t)
+	links := map[string]string{
+		"file-link": filepath.Join(dir, "b.txt"),
+		"dir-link":  filepath.Join(dir, "sub"),
+		"dangling":  filepath.Join(dir, "no-such-target"),
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+
+	res, err := ListDirectory(ListDirectoryOptions{Path: dir})
+	if err != nil {
+		t.Fatalf("ListDirectory: %v", err)
+	}
+	// b.txt, a.go, sub, plus the three links.
+	if res.Total != 6 || len(res.Items) != 6 {
+		t.Fatalf("total = %d, items = %d, want 6", res.Total, len(res.Items))
+	}
+	types := map[string]string{}
+	for _, e := range res.Items {
+		types[e.Name] = e.Type
+	}
+	for name := range links {
+		if types[name] != "symlink" {
+			t.Errorf("%s: type = %q, want symlink", name, types[name])
+		}
+	}
+	// The non-links keep their types.
+	if types["b.txt"] != "file" || types["a.go"] != "file" || types["sub"] != "directory" {
+		t.Errorf("non-link types changed: %v", types)
+	}
+	if res.Skipped != nil {
+		t.Errorf("skipped = %+v, want none", res.Skipped)
+	}
+}
+
+// An entry whose Info failed was dropped with a bare continue, so the listing
+// answered as if the directory held one fewer entry and said nothing. It must
+// be reported under skipped by full path, and total must not count it. A real
+// filesystem cannot stage that race, so listReadDir is swapped.
+func TestListDirectoryReportsEntryInfoFailure(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "kept.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	orig := listReadDir
+	t.Cleanup(func() { listReadDir = orig })
+	listReadDir = func(path string) ([]os.DirEntry, error) {
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			return nil, err
+		}
+		return append(entries, vanishedEntry{name: "gone"}), nil
+	}
+
+	res, err := ListDirectory(ListDirectoryOptions{Path: root})
+	if err != nil {
+		t.Fatalf("ListDirectory: %v", err)
+	}
+	if res.Total != 1 || len(res.Items) != 1 || res.Items[0].Name != "kept.txt" {
+		t.Fatalf("total = %d, items = %+v, want only kept.txt", res.Total, res.Items)
 	}
 	want := filepath.Join(root, "gone") + ": lstat: "
 	if res.Skipped == nil || res.Skipped.Count != 1 || !strings.HasPrefix(res.Skipped.Paths[0], want) {

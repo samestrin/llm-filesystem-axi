@@ -78,3 +78,33 @@ func TestGetDirectoryTreeCleanHasNoSkippedMarker(t *testing.T) {
 		t.Errorf("clean tree carries a skip marker:\n%s", out)
 	}
 }
+
+// Epic 28 T3 at the CLI. The tree shows a link as an unfollowed leaf with
+// type symlink, but the default TOON view projected children to name, is_dir
+// and size, so a directory link read as a plain file (is_dir false). The type
+// must reach TOON, and text must mark the link so it is not taken for a file.
+func TestGetDirectoryTreeNamesSymlinkInEveryFormat(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "live")); err != nil {
+		t.Skip("cannot create symlinks")
+	}
+
+	out, _, code := runCLI(t, "get-directory-tree", "--path", dir)
+	if code != int(goaxi.ExitOK) && code != -1 {
+		t.Fatalf("exit = %d\n%s", code, out)
+	}
+	if !hasTOONLine(out, "      type: symlink") {
+		t.Errorf("TOON does not give the link type symlink:\n%s", out)
+	}
+
+	text, _, _ := runCLI(t, "get-directory-tree", "--path", dir, "--format", "text")
+	if !strings.Contains(text, "live (symlink)\n") {
+		t.Errorf("text does not mark the link as a symlink:\n%s", text)
+	}
+	if !strings.Contains(text, "real/\n") {
+		t.Errorf("text lost the directory marker:\n%s", text)
+	}
+}

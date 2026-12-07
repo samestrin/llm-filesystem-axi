@@ -15,7 +15,7 @@ import (
 type DirectoryEntry struct {
 	Name         string `json:"name"`
 	Path         string `json:"path"`
-	Type         string `json:"type"` // "file" or "directory"
+	Type         string `json:"type"` // "file", "directory" or "symlink"
 	IsDir        bool   `json:"is_dir"`
 	Size         int64  `json:"size"`
 	SizeReadable string `json:"size_readable"`
@@ -50,7 +50,12 @@ type ListDirectoryResult struct {
 	Page       int              `json:"page,omitempty"`
 	PageSize   int              `json:"page_size,omitempty"`
 	TotalPages int              `json:"total_pages,omitempty"`
+	Skipped    *SkipReport      `json:"skipped,omitempty"`
 }
+
+// listReadDir is os.ReadDir for ListDirectory. It is a variable so a test can
+// hand back an entry whose Info fails, which a real filesystem cannot stage.
+var listReadDir = os.ReadDir
 
 // ListDirectory lists directory contents
 func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
@@ -78,13 +83,14 @@ func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
 	}
 
 	// Read directory entries
-	dirEntries, err := os.ReadDir(normalizedPath)
+	dirEntries, err := listReadDir(normalizedPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read directory: %w", err)
 	}
 
 	// Empty, not nil: an empty directory lists as items[0]: / [], not null.
 	entries := []DirectoryEntry{}
+	var skipped SkipReport
 	for _, de := range dirEntries {
 		name := de.Name()
 
@@ -101,13 +107,21 @@ func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
 			}
 		}
 
+		// Join before Info, so an entry it cannot describe is reported by
+		// its full path rather than dropped with no trace (epic 28 T1).
+		entryPath := filepath.Join(normalizedPath, name)
 		info, err := de.Info()
 		if err != nil {
+			skipped.add(entryPath, err)
 			continue
 		}
 
+		// Info is an lstat, so a link, live or dangling, is neither a
+		// directory nor a file: it was listed as a file (epic 28 T1).
 		entryType := "file"
-		if info.IsDir() {
+		if info.Mode()&os.ModeSymlink != 0 {
+			entryType = "symlink"
+		} else if info.IsDir() {
 			entryType = "directory"
 		}
 
@@ -121,7 +135,6 @@ func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
 		}
 
 		// Check access permissions
-		entryPath := filepath.Join(normalizedPath, name)
 		isReadable, isWritable := checkAccess(entryPath)
 
 		// Get all timestamps
@@ -175,6 +188,7 @@ func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
 		Page:       opts.Page,
 		PageSize:   opts.PageSize,
 		TotalPages: totalPages,
+		Skipped:    skipped.report(),
 	}, nil
 }
 
@@ -206,9 +220,12 @@ func sortEntries(entries []DirectoryEntry, sortBy string, reverse bool) {
 
 // TreeNode represents a node in the directory tree
 type TreeNode struct {
-	Name     string      `json:"name"`
-	Path     string      `json:"path"`
-	IsDir    bool        `json:"is_dir"`
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	IsDir bool   `json:"is_dir"`
+	// Type is "symlink" for a link, which the tree shows as a leaf and does
+	// not follow. It is empty for a file or directory.
+	Type     string      `json:"type,omitempty"`
 	Size     int64       `json:"size,omitempty"`
 	Children []*TreeNode `json:"children,omitempty"`
 }
@@ -337,6 +354,26 @@ func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, 
 			continue
 		}
 
+		// A link is shown as a leaf and never followed, so a link back to an
+		// ancestor cannot loop and nothing behind a link is counted (epic 28
+		// T3). A directory or dangling link always shows; a file link is a
+		// file to the filters below.
+		if entry.Type()&os.ModeSymlink != 0 {
+			childPath := filepath.Join(path, name)
+			if target, err := os.Stat(childPath); err == nil && !target.IsDir() {
+				if !includeFiles {
+					continue
+				}
+				if pattern != "" {
+					if matched, _ := filepath.Match(pattern, name); !matched {
+						continue
+					}
+				}
+			}
+			node.Children = append(node.Children, &TreeNode{Name: name, Path: childPath, Type: "symlink"})
+			continue
+		}
+
 		entryInfo, err := entry.Info()
 		if err != nil {
 			skipped.add(filepath.Join(path, name), err)
@@ -359,7 +396,7 @@ func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, 
 		childPath := filepath.Join(path, name)
 		child, err := buildTree(childPath, depth+1, maxDepth, showHidden, includeFiles, pattern, totalDirs, totalFiles, totalSize, skipped)
 		if err != nil {
-			// A dangling symlink lands here: lstat saw it, stat cannot.
+			// The entry vanished or changed between ReadDir and stat.
 			skipped.add(childPath, err)
 			continue
 		}
