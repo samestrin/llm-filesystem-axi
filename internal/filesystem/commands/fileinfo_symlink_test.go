@@ -196,3 +196,53 @@ func TestGetFileInfoRegularFileIsUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// Only a missing target makes a link dangling. The lstat fallback once took
+// any stat failure, so a link whose target existed behind an unsearchable
+// directory, or a link loop, exited 0 with the link's own size (the length of
+// the target string) and mode — a success that described the wrong thing.
+// Those must stay the stat error they were.
+func TestGetFileInfoKeepsTheErrorForAnUnreachableLink(t *testing.T) {
+	t.Run("loop", func(t *testing.T) {
+		dir := t.TempDir()
+		a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+		mustSymlink(t, b, a)
+		mustSymlink(t, a, b)
+
+		stdout, _, code := runCLI(t, "--format", "json", "get-file-info", "--path", a)
+
+		if code == -1 || code == 0 {
+			t.Fatalf("a link loop was described with exit %d: %q", code, stdout)
+		}
+		if !strings.Contains(stdout, "failed to stat") || strings.Contains(stdout, `"symlink"`) {
+			t.Errorf("want the stat error, got %q", stdout)
+		}
+	})
+
+	t.Run("target behind an unsearchable directory", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores directory permissions")
+		}
+		dir := t.TempDir()
+		secret := filepath.Join(dir, "secret")
+		if err := os.Mkdir(secret, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, filepath.Join(secret, "f"), "hi")
+		link := filepath.Join(dir, "link")
+		mustSymlink(t, filepath.Join(secret, "f"), link)
+		if err := os.Chmod(secret, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(secret, 0o755) })
+
+		stdout, _, code := runCLI(t, "--format", "json", "get-file-info", "--path", link)
+
+		if code == -1 || code == 0 {
+			t.Fatalf("an unreachable target was described with exit %d: %q", code, stdout)
+		}
+		if !strings.Contains(stdout, "failed to stat") || strings.Contains(stdout, `"symlink"`) {
+			t.Errorf("want the stat error, got %q", stdout)
+		}
+	})
+}
