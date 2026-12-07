@@ -220,9 +220,12 @@ func sortEntries(entries []DirectoryEntry, sortBy string, reverse bool) {
 
 // TreeNode represents a node in the directory tree
 type TreeNode struct {
-	Name     string      `json:"name"`
-	Path     string      `json:"path"`
-	IsDir    bool        `json:"is_dir"`
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	IsDir bool   `json:"is_dir"`
+	// Type is "symlink" for a link, which the tree shows as a leaf and does
+	// not follow. It is empty for a file or directory.
+	Type     string      `json:"type,omitempty"`
 	Size     int64       `json:"size,omitempty"`
 	Children []*TreeNode `json:"children,omitempty"`
 }
