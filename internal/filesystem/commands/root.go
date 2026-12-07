@@ -507,6 +507,11 @@ func OutputError(err error) {
 // missing path (an *fs.PathError wrapping fs.ErrNotExist), so it is never a
 // guess. AXI 9 asks for the fixing command rather than --help.
 //
+// A path that could not be opened for lack of permission names the path and
+// the command that shows its mode, on the same terms: only when the error is
+// an *fs.PathError wrapping fs.ErrPermission. Pointing at --help there sent
+// the caller to check flags that were fine.
+//
 // Everything else names the failing command's own --help rather than guessing
 // at the cause. An invented per-error suggestion — "try --allowed-dirs" — is
 // wrong for some of the errors it would be attached to, and AC10 forbids a
@@ -519,6 +524,9 @@ func toolFailureSteps(err error) []string {
 	var pe *fs.PathError
 	if errors.Is(err, fs.ErrNotExist) && errors.As(err, &pe) {
 		return []string{"See what exists there: llm-filesystem list-directory --path " + filepath.Dir(pe.Path)}
+	}
+	if errors.Is(err, fs.ErrPermission) && errors.As(err, &pe) {
+		return []string{"Check the permissions on " + pe.Path + ": llm-filesystem get-file-info --path " + pe.Path}
 	}
 
 	path := activeCmdPath
