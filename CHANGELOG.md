@@ -16,6 +16,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A permission-denied failure names the path, not the flags.** When a
+  command fails because a path could not be opened for lack of permission —
+  for example `get-disk-usage`, `find-large-files` or `get-directory-tree` on
+  an unreadable root — the help line says to check that path's permissions
+  and gives the `get-file-info` command that shows its mode, instead of
+  pointing at `--help`.
 - **`get-disk-usage`, `find-large-files` and `get-directory-tree` say what
   they could not read.** They exit `1` on a missing or unreadable root, and
   list unreadable entries below it under `skipped`, with the run still
