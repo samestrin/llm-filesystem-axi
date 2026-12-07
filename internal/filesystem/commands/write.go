@@ -225,8 +225,12 @@ func getFileInfoCmd() *cobra.Command {
 				if result.IsDir {
 					fileType = "Directory"
 				}
-				return fmt.Sprintf("%s: %s\nSize: %d\nMode: %s\nModified: %s",
+				text := fmt.Sprintf("%s: %s\nSize: %d\nMode: %s\nModified: %s",
 					fileType, result.Path, result.Size, result.Mode, result.Modified)
+				if result.Symlink {
+					text += "\nSymlink: " + result.Target
+				}
+				return text
 			})
 		},
 	}
