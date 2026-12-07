@@ -63,26 +63,27 @@ func listDirectoryHelp(result *core.ListDirectoryResult, pattern string) []strin
 	// the reasons a directory looks empty when it is not, each
 	// only when it applies: an unfiltered listing used to offer
 	// "remove --pattern" to a caller who never passed one,
-	// which is a help line they cannot act on (AC10).
+	// which is a help line they cannot act on (AC10). An entry
+	// it could not stat comes first, since that, not a hidden
+	// file, may be why the listing is short (epic 28 T1).
+	steps := skippedHint(result.Skipped)
 	if result.Total == 0 {
-		steps := []string{
-			"Include hidden entries: llm-filesystem list-directory --path " + result.Path + " --show-hidden",
-		}
+		steps = append(steps,
+			"Include hidden entries: llm-filesystem list-directory --path "+result.Path+" --show-hidden")
 		if pattern != "" {
 			steps = append(steps, "Drop the filter: remove --pattern to list everything.")
 		}
 		return steps
 	}
-	return []string{
+	return append(steps,
 		"Read a listed file: llm-filesystem read-file --path <path>",
-		"Add --full for all fields (path, mode, timestamps, ...).",
-	}
+		"Add --full for all fields (path, mode, timestamps, ...).")
 }
 
 // listDirectoryText is list-directory's text format.
 func listDirectoryText(result *core.ListDirectoryResult) string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Directory: %s (%d entries)\n\n", result.Path, result.Total))
+	sb.WriteString(fmt.Sprintf("Directory: %s (%d entries)%s\n\n", result.Path, result.Total, skippedNote(result.Skipped)))
 	for _, e := range result.Items {
 		typeIndicator := " "
 		if e.IsDir {
