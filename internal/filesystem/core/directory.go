@@ -15,7 +15,7 @@ import (
 type DirectoryEntry struct {
 	Name         string `json:"name"`
 	Path         string `json:"path"`
-	Type         string `json:"type"` // "file" or "directory"
+	Type         string `json:"type"` // "file", "directory" or "symlink"
 	IsDir        bool   `json:"is_dir"`
 	Size         int64  `json:"size"`
 	SizeReadable string `json:"size_readable"`
@@ -90,6 +90,7 @@ func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
 
 	// Empty, not nil: an empty directory lists as items[0]: / [], not null.
 	entries := []DirectoryEntry{}
+	var skipped SkipReport
 	for _, de := range dirEntries {
 		name := de.Name()
 
@@ -106,13 +107,21 @@ func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
 			}
 		}
 
+		// Join before Info, so an entry it cannot describe is reported by
+		// its full path rather than dropped with no trace (epic 28 T1).
+		entryPath := filepath.Join(normalizedPath, name)
 		info, err := de.Info()
 		if err != nil {
+			skipped.add(entryPath, err)
 			continue
 		}
 
+		// Info is an lstat, so a link, live or dangling, is neither a
+		// directory nor a file: it was listed as a file (epic 28 T1).
 		entryType := "file"
-		if info.IsDir() {
+		if info.Mode()&os.ModeSymlink != 0 {
+			entryType = "symlink"
+		} else if info.IsDir() {
 			entryType = "directory"
 		}
 
@@ -126,7 +135,6 @@ func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
 		}
 
 		// Check access permissions
-		entryPath := filepath.Join(normalizedPath, name)
 		isReadable, isWritable := checkAccess(entryPath)
 
 		// Get all timestamps
@@ -180,6 +188,7 @@ func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
 		Page:       opts.Page,
 		PageSize:   opts.PageSize,
 		TotalPages: totalPages,
+		Skipped:    skipped.report(),
 	}, nil
 }
 
