@@ -50,7 +50,12 @@ type ListDirectoryResult struct {
 	Page       int              `json:"page,omitempty"`
 	PageSize   int              `json:"page_size,omitempty"`
 	TotalPages int              `json:"total_pages,omitempty"`
+	Skipped    *SkipReport      `json:"skipped,omitempty"`
 }
+
+// listReadDir is os.ReadDir for ListDirectory. It is a variable so a test can
+// hand back an entry whose Info fails, which a real filesystem cannot stage.
+var listReadDir = os.ReadDir
 
 // ListDirectory lists directory contents
 func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
@@ -78,7 +83,7 @@ func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
 	}
 
 	// Read directory entries
-	dirEntries, err := os.ReadDir(normalizedPath)
+	dirEntries, err := listReadDir(normalizedPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read directory: %w", err)
 	}

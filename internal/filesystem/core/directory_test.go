@@ -359,3 +359,78 @@ func TestGetDirectoryTreeReportsEntryInfoFailure(t *testing.T) {
 		t.Fatalf("skipped = %+v, want one entry starting %q", res.Skipped, want)
 	}
 }
+
+// A symlink was listed as type file because de.Info() is an lstat, which is
+// neither a directory nor anything else the old two-way switch knew. A
+// directory link read as a file, and a dangling one as a readable-looking
+// file. Each must say symlink, and total must count all three.
+func TestListDirectoryNamesSymlinks(t *testing.T) {
+	dir := mkTree(t)
+	links := map[string]string{
+		"file-link": filepath.Join(dir, "b.txt"),
+		"dir-link":  filepath.Join(dir, "sub"),
+		"dangling":  filepath.Join(dir, "no-such-target"),
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	res, err := ListDirectory(ListDirectoryOptions{Path: dir})
+	if err != nil {
+		t.Fatalf("ListDirectory: %v", err)
+	}
+	// b.txt, a.go, sub, plus the three links.
+	if res.Total != 6 || len(res.Items) != 6 {
+		t.Fatalf("total = %d, items = %d, want 6", res.Total, len(res.Items))
+	}
+	types := map[string]string{}
+	for _, e := range res.Items {
+		types[e.Name] = e.Type
+	}
+	for name := range links {
+		if types[name] != "symlink" {
+			t.Errorf("%s: type = %q, want symlink", name, types[name])
+		}
+	}
+	// The non-links keep their types.
+	if types["b.txt"] != "file" || types["a.go"] != "file" || types["sub"] != "directory" {
+		t.Errorf("non-link types changed: %v", types)
+	}
+	if res.Skipped != nil {
+		t.Errorf("skipped = %+v, want none", res.Skipped)
+	}
+}
+
+// An entry whose Info failed was dropped with a bare continue, so the listing
+// answered as if the directory held one fewer entry and said nothing. It must
+// be reported under skipped by full path, and total must not count it. A real
+// filesystem cannot stage that race, so listReadDir is swapped.
+func TestListDirectoryReportsEntryInfoFailure(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "kept.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	orig := listReadDir
+	t.Cleanup(func() { listReadDir = orig })
+	listReadDir = func(path string) ([]os.DirEntry, error) {
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			return nil, err
+		}
+		return append(entries, vanishedEntry{name: "gone"}), nil
+	}
+
+	res, err := ListDirectory(ListDirectoryOptions{Path: root})
+	if err != nil {
+		t.Fatalf("ListDirectory: %v", err)
+	}
+	if res.Total != 1 || len(res.Items) != 1 || res.Items[0].Name != "kept.txt" {
+		t.Fatalf("total = %d, items = %+v, want only kept.txt", res.Total, res.Items)
+	}
+	want := filepath.Join(root, "gone") + ": lstat: "
+	if res.Skipped == nil || res.Skipped.Count != 1 || !strings.HasPrefix(res.Skipped.Paths[0], want) {
+		t.Fatalf("skipped = %+v, want one entry starting %q", res.Skipped, want)
+	}
+}
