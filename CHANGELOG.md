@@ -45,6 +45,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   warning from its text output, which before made an unlocked `--append` read
   as an ordinary serialized write, and `search-and-replace` prints each
   distinct lock warning once per run instead of once per file.
+- **`get-disk-usage` counts an unreadable subdirectory in `total_dirs`.** A
+  directory it could not list was named under `skipped` but left out of
+  `total_dirs`; it is now counted as well, as `get-directory-tree` already
+  counts it.
 
 ## [1.1.3] - 2026-12-03
 

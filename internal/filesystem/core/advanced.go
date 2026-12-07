@@ -57,6 +57,11 @@ func GetDiskUsage(opts DiskUsageOptions) (*DiskUsageResult, error) {
 				return fmt.Errorf("path is not readable: %w", walkErr)
 			}
 			skipped.add(path, walkErr)
+			// A directory whose listing failed was still seen: it counts,
+			// only its contents are missing.
+			if info != nil && info.IsDir() {
+				totalDirs++
+			}
 			return nil
 		}
 		if info.IsDir() {
