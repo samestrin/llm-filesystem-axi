@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`docs/demo/render.sh` renders the demo GIF, and refuses to render without JetBrains Mono.** VHS falls back to a serif font with no error when the font is missing, which is how a demo GIF shipped with the wrong font. The script checks `vhs`, `ttyd`, `ffmpeg` and the font before building the binary the tape runs and rendering from the repository root; the release checklist and the demo README now say to run it instead of `vhs` directly.
+
 ### Changed
 
 - **`list-directory`, `get-file-info` and `get-directory-tree` name a symlink as one.** `list-directory` lists a link as `type: symlink` in its TOON and JSON output and reports an entry it cannot stat under `skipped`; `get-directory-tree` shows a link as an unfollowed `symlink` leaf that is never counted in the totals; and `get-file-info` adds `symlink: true` and the link's raw `target`, describing a dangling link by its own info instead of failing.

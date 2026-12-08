@@ -4,7 +4,7 @@ Verified against `.github/workflows/release.yml` and the `Makefile`.
 
 1. `make lint && make test-race` pass on `main`.
 2. Re-run `benchmarks/benchmark.sh` and commit any changed results.
-3. Re-render the demo (`vhs docs/demo/llm-filesystem.tape`) if a command it shows has changed.
+3. Re-render the demo with `docs/demo/render.sh` (it fails if `vhs`, `ttyd`, `ffmpeg` or JetBrains Mono is missing, so a render cannot ship with a fallback font) if a command it shows has changed.
 4. Cut the changelog and update any affected `docs/` page.
 5. Optional dry run: `make build-all` builds the ten binaries (the CLI and the MCP server for each platform) into `dist/` locally.
 6. Push a `v*` tag, for example `git tag v1.0.3 && git push origin v1.0.3`.
