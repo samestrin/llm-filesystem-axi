@@ -354,6 +354,15 @@ func syncDirectoriesCmd() *cobra.Command {
 						}
 						steps = append(steps, step)
 					}
+					if s := result.Skipped; s != nil {
+						// Skipped by design, never opened: not "could not be
+						// read" as the search commands' skips are.
+						step := fmt.Sprintf("Skipped (%d): %s", s.Count, strings.Join(s.Paths, "; "))
+						if more := s.Count - len(s.Paths); more > 0 {
+							step += fmt.Sprintf("; and %d more", more)
+						}
+						steps = append(steps, step)
+					}
 					if result.DryRun {
 						steps = append(steps, fmt.Sprintf(
 							"Apply it: llm-filesystem sync-directories --source %s --dest %s",
@@ -366,9 +375,13 @@ func syncDirectoriesCmd() *cobra.Command {
 					if result.DryRun {
 						prefix = "[DRY RUN] "
 					}
-					return fmt.Sprintf("%sSynced %s to %s\n%d files copied, %d directories created, %d failed",
+					skips := ""
+					if result.Skipped != nil {
+						skips = fmt.Sprintf(", %d skipped (not regular files)", result.Skipped.Count)
+					}
+					return fmt.Sprintf("%sSynced %s to %s\n%d files copied, %d directories created, %d failed%s",
 						prefix, result.Source, result.Destination,
-						result.FilesCopied, result.DirsCreated, result.Failed)
+						result.FilesCopied, result.DirsCreated, result.Failed, skips)
 				})
 
 			// As in extract-archive and compress-files: the result first, so the
