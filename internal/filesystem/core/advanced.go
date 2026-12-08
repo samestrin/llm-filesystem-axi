@@ -923,6 +923,10 @@ type SyncResult struct {
 	Failures    []string `json:"failures,omitempty"`
 	DryRun      bool     `json:"dry_run,omitempty"`
 	Planned     []string `json:"planned,omitempty"`
+	// Skipped lists the non-regular source entries (a FIFO, a socket, a
+	// device) left uncopied by design, as "relpath: not a regular file". They
+	// are not failures, so they do not touch Success. Nil when none.
+	Skipped *SkipReport `json:"skipped,omitempty"`
 }
 
 // SyncDirectories synchronizes two directories
@@ -984,6 +988,7 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 	var planned []string
 	var failures []string
 	var failed int
+	var skipped SkipReport
 
 	// dirs_created counts directories CREATED, not directories visited:
 	// MkdirAll returns nil for one that already exists, so a sync into a
@@ -1041,6 +1046,15 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 				dirsCreated++
 			}
 		} else {
+			// A FIFO blocks copyFile's open until a writer connects, so a sync
+			// over a tree holding one hung (epic 31 T2). A non-regular entry,
+			// or a link to one, is listed under skipped and never opened. A
+			// link to a directory (reason "") still reaches copyFile, which
+			// refuses it as a failure, as before.
+			if skip, reason := skipNonRegular(path, info); skip && reason != "" {
+				skipped.add(relPath, errors.New(reason))
+				return nil
+			}
 			if !opts.DryRun {
 				// copyFile takes (src, dst). This passed (dst, src), so it
 				// opened a destination that did not exist yet and failed.
@@ -1070,17 +1084,23 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 		Failures:    failures,
 		DryRun:      opts.DryRun,
 		Planned:     planned,
+		Skipped:     skipped.report(),
 	}, nil
 }
 
 // syncReplacements counts the source files whose destination already exists,
 // with a sample of their relative paths. A sync replaced them, a newer file
-// with older content included, with no --confirm (EST-8264).
+// with older content included, with no --confirm (EST-8264). A non-regular
+// source entry is skipped by the sync, so it replaces nothing and is not
+// counted.
 func syncReplacements(src, dst string) (int, []string) {
 	n := 0
 	var sample []string
 	_ = filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
+			return nil
+		}
+		if skip, reason := skipNonRegular(path, info); skip && reason != "" {
 			return nil
 		}
 		rel, err := filepath.Rel(src, path)
