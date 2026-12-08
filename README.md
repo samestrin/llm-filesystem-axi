@@ -43,7 +43,7 @@ The server installs the same way: download its asset for your platform, check it
 
 ### go install
 
-Requires Go 1.24 or later.
+Requires Go 1.25 or later.
 
 ```bash
 go install github.com/samestrin/llm-filesystem-axi/cmd/llm-filesystem@v1.1.3
