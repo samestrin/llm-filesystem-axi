@@ -129,6 +129,41 @@ func TestReadMultipleFilesReadsTheRestAndFailsTheFIFO(t *testing.T) {
 	}
 }
 
+// Epic 31 T1 review: once an earlier file used up the total-size budget, a
+// later entry was marked skipped without being opened, so a FIFO past the
+// budget came back as skipped with exit 0 instead of failed. A non-regular
+// entry is refused whatever the budget.
+func TestReadMultipleFilesFailsAFIFOPastTheBudget(t *testing.T) {
+	dir := t.TempDir()
+	regular := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(regular, []byte("0123456789abcdef\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fifo := fifoIn(t, dir, "pipe")
+
+	got := runCLIWithDeadline(t, "--format", "json", "read-multiple-files", "--paths", regular+","+fifo, "--max-total-size", "10")
+
+	if got.code != 1 {
+		t.Errorf("exit = %d, want 1: %s", got.code, got.stdout)
+	}
+	var doc struct {
+		Files []struct {
+			Path  string `json:"path"`
+			Error string `json:"error"`
+		} `json:"files"`
+		Failed int `json:"failed"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &doc); err != nil {
+		t.Fatalf("not one JSON document: %v: %q", err, got.stdout)
+	}
+	if doc.Failed != 1 || len(doc.Files) != 2 {
+		t.Fatalf("failed=%d files=%d, want 1, 2: %s", doc.Failed, len(doc.Files), got.stdout)
+	}
+	if doc.Files[1].Path != fifo || !strings.Contains(doc.Files[1].Error, "not a regular file") {
+		t.Errorf("FIFO entry = %+v, want an error containing not a regular file", doc.Files[1])
+	}
+}
+
 // Epic 31 T1: extract-lines opened its file with a blocking open. Each of its
 // three modes must refuse a FIFO rather than wait on it.
 func TestExtractLinesRefusesAFIFO(t *testing.T) {
@@ -288,6 +323,38 @@ func TestCopyFileRefusesATreeHoldingASymlinkToADirectoryBeforeWriting(t *testing
 	dst := filepath.Join(root, "dst")
 
 	assertNotRegularRefusal(t, runCLIWithDeadline(t, "--format", "json", "copy-file", "--source", src, "--dest", dst), link)
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Errorf("destination exists after a refused copy (lstat err = %v)", err)
+	}
+}
+
+// Epic 31 T1 review: the preflight let a link it could not stat through, so
+// copyDir wrote the entries before it and then failed on the dangling link,
+// leaving a partial destination. The preflight refuses it before any write and
+// names the link.
+func TestCopyFileRefusesATreeHoldingADanglingSymlinkBeforeWriting(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(src, "z-link")
+	if err := os.Symlink("missing", link); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(root, "dst")
+
+	got := runCLIWithDeadline(t, "--format", "json", "copy-file", "--source", src, "--dest", dst)
+
+	if got.code != 1 {
+		t.Errorf("exit = %d, want 1: %s", got.code, got.stdout)
+	}
+	if !strings.Contains(got.stdout, link) {
+		t.Errorf("body = %s, want the link %s named", got.stdout, link)
+	}
 	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
 		t.Errorf("destination exists after a refused copy (lstat err = %v)", err)
 	}
