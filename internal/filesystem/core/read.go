@@ -2,6 +2,7 @@ package core
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -296,8 +297,33 @@ func fitToBudget(s string, maxSize int64) (string, bool) {
 	return kept, true
 }
 
+// openRegularPath is openRegularFile with the path in its refusal. A FIFO or
+// device opened with a blocking open waits for a writer forever, so every read
+// open in these commands goes through it.
+//
+// A socket fails inside the open itself (ENXIO) rather than at the stat, so a
+// failed open is checked against the path: one that exists but is not a
+// regular file gets the same refusal, and any other failure keeps its error.
+func openRegularPath(path string) (*os.File, error) {
+	file, err := openRegularFile(path)
+	if err != nil && !errors.Is(err, errNotRegularFile) {
+		if info, serr := os.Stat(path); serr == nil && !info.Mode().IsRegular() && !info.IsDir() {
+			err = errNotRegularFile
+		}
+	}
+	if errors.Is(err, errNotRegularFile) {
+		return nil, fmt.Errorf("%w: %s", errNotRegularFile, path)
+	}
+	return file, err
+}
+
 func readEntireFile(path string) (string, int, error) {
-	content, err := os.ReadFile(path)
+	file, err := openRegularPath(path)
+	if err != nil {
+		return "", 0, fmt.Errorf("failed to read file: %w", err)
+	}
+	defer file.Close()
+	content, err := io.ReadAll(file)
 	if err != nil {
 		return "", 0, fmt.Errorf("failed to read file: %w", err)
 	}
@@ -309,7 +335,7 @@ func readEntireFile(path string) (string, int, error) {
 // many lines the scan read before it stopped. When no line was returned the scan
 // ran to the end, so the last count is the file's line count.
 func readFileByLines(path string, startLine, lineCount int) (string, int, int, error) {
-	file, err := os.Open(path)
+	file, err := openRegularPath(path)
 	if err != nil {
 		return "", 0, 0, fmt.Errorf("failed to open file: %w", err)
 	}
@@ -354,7 +380,7 @@ func readFileByLines(path string, startLine, lineCount int) (string, int, int, e
 // file.Read, which is permitted to return fewer bytes than asked for, so a short
 // read silently truncated more than the budget required.
 func readFileByBytes(path string, startOffset, maxSize int) (string, error) {
-	file, err := os.Open(path)
+	file, err := openRegularPath(path)
 	if err != nil {
 		return "", fmt.Errorf("failed to open file: %w", err)
 	}
@@ -447,9 +473,10 @@ func ReadMultipleFiles(opts ReadMultipleFilesOptions) (*ReadMultipleFilesResult,
 
 	for i, p := range paths {
 		info, serr := os.Stat(p)
-		if serr != nil || info.IsDir() {
+		if serr != nil || !info.Mode().IsRegular() {
 			// Not a readable file. Let the read pass report why, rather than
-			// guessing at a diagnosis from here.
+			// guessing at a diagnosis from here. A FIFO or socket comes here
+			// too, so a spent budget cannot mark it skipped unopened.
 			budgets[i] = -1
 			continue
 		}
@@ -638,7 +665,14 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 		return nil, err
 	}
 
-	file, err := os.Open(path)
+	file, err := openRegularPath(path)
+	if errors.Is(err, errNotRegularFile) {
+		// A directory opened before the guard and failed at the first read.
+		// Keep that diagnostic rather than calling it not a regular file.
+		if info, serr := os.Stat(path); serr == nil && info.IsDir() {
+			return nil, fmt.Errorf("error reading file: read %s: is a directory", path)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file: %w", err)
 	}

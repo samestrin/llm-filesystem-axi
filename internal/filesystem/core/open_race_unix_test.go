@@ -5,6 +5,8 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -179,5 +181,47 @@ func TestSearchAndReplaceSkipsAFIFOSubstitutedAtOpen(t *testing.T) {
 	}
 	if string(content) != "foo\n" {
 		t.Errorf("candidate = %q, want its original bytes", content)
+	}
+}
+
+// Epic 31 T1: when the rename fails (another filesystem), MoveFile falls back
+// to copyDir, which met a FIFO part-way after writing the entries before it.
+// The preflight must refuse the whole move before any destination write, and
+// the source must be left whole, since the copy never happened.
+func TestMoveFileFallbackRefusesATreeHoldingAFIFOBeforeWriting(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	regular := filepath.Join(src, "a.txt")
+	if err := os.WriteFile(regular, []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(src, "sub", "pipe")
+	if err := makeFIFO(fifo); err != nil {
+		t.Skip("mkfifo unavailable:", err)
+	}
+	dst := filepath.Join(root, "dst")
+
+	orig := renamePath
+	renamePath = func(string, string) error { return syscall.EXDEV }
+	t.Cleanup(func() { renamePath = orig })
+
+	err := awaitOpenResult(t, func() error {
+		_, err := MoveFile(MoveFileOptions{Source: src, Destination: dst})
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") || !strings.Contains(err.Error(), fifo) {
+		t.Fatalf("error = %v, want not a regular file naming %s", err, fifo)
+	}
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Errorf("destination exists after a refused move (lstat err = %v)", err)
+	}
+	if _, err := os.Stat(regular); err != nil {
+		t.Errorf("source file gone after a refused move: %v", err)
+	}
+	if info, err := os.Lstat(fifo); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
+		t.Errorf("source FIFO not left in place: %v", err)
 	}
 }

@@ -266,6 +266,39 @@ func checkTreeLinks(root string, allowedDirs []string) error {
 	})
 }
 
+// checkTreeRegular refuses a directory tree holding an entry copyDir cannot
+// copy: anything but a directory or a regular file, or a symlink to anything
+// else. copyDir met such an entry part-way, after writing the ones before it,
+// and a FIFO blocked it outright. It names the first such entry and runs before
+// anything is written.
+func checkTreeRegular(root string) error {
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil // the operation itself reports the unreadable root
+	}
+	return filepath.Walk(real, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || info.Mode().IsRegular() {
+			return nil
+		}
+		name := p
+		if rel, rerr := filepath.Rel(real, p); rerr == nil {
+			name = filepath.Join(root, rel)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, serr := os.Stat(p)
+			if serr != nil {
+				// A dangling link or a loop: the copy would fail on it after
+				// writing the entries before it.
+				return fmt.Errorf("cannot copy link %s: %w", name, serr)
+			}
+			if target.Mode().IsRegular() {
+				return nil
+			}
+		}
+		return fmt.Errorf("%w: %s", errNotRegularFile, name)
+	})
+}
+
 // checkTreeDest refuses a tree copy or sync whose writes would land outside
 // the allowed dirs. The destination root passing the check is not enough: a
 // link already inside the destination (dest/sub -> /outside) is followed by
