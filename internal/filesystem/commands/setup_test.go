@@ -533,21 +533,32 @@ func TestSetupRefusesASymlinkLeadingOutOfTheProject(t *testing.T) {
 }
 
 // A link that stays inside the project is the user's own layout, not an
-// escape, and must keep working.
+// escape, and must keep working whether its target is relative or absolute.
 func TestSetupFollowsASymlinkInsideTheProject(t *testing.T) {
-	dir, _ := setupProject(t)
-	if err := os.Mkdir(filepath.Join(dir, "dotclaude"), 0o755); err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name   string
+		target func(string) string
+	}{
+		{"relative", func(string) string { return "dotclaude" }},
+		{"absolute", func(dir string) string { return filepath.Join(dir, "dotclaude") }},
 	}
-	if err := os.Symlink("dotclaude", filepath.Join(dir, ".claude")); err != nil {
-		t.Fatal(err)
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _ := setupProject(t)
+			if err := os.Mkdir(filepath.Join(dir, "dotclaude"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(tc.target(dir), filepath.Join(dir, ".claude")); err != nil {
+				t.Fatal(err)
+			}
 
-	if _, _, code := runCLI(t, "setup"); code != -1 {
-		t.Fatalf("exit %d, want 0", code)
-	}
-	if readOrEmpty(t, filepath.Join(dir, "dotclaude", "skills", "llm-filesystem", "SKILL.md")) != skill.Content {
-		t.Error("the skill was not written through the in-project link")
+			if _, _, code := runCLI(t, "setup"); code != -1 {
+				t.Fatalf("exit %d, want 0", code)
+			}
+			if readOrEmpty(t, filepath.Join(dir, "dotclaude", "skills", "llm-filesystem", "SKILL.md")) != skill.Content {
+				t.Error("the skill was not written through the in-project link")
+			}
+		})
 	}
 }
 
@@ -738,37 +749,40 @@ func TestSetupRefusesToReplaceASymlinkedTargetFile(t *testing.T) {
 // nothing stopped a directory in the path being swapped for a symlink between
 // that check and the rename — the check-to-use race. A write could then land
 // outside the project while every check had passed. writeFileByRename now
-// re-checks after CreateTemp, because the temporary file's directory is where
-// the rename will land. This exercises the re-check directly, since the race
-// itself cannot be scheduled from a test: .claude is already a symlink out of
-// the project by the time the write runs, so CreateTemp put the temporary file
-// outside — the re-check must refuse, remove that temporary file, and write
-// nothing on either side.
+// re-checks after creating the temporary file, because that file's directory is
+// where the rename will land. The afterTempFileCreate seam schedules the swap
+// after root.OpenFile but before that re-check: the guard must refuse, remove
+// the temporary file, and write nothing on either side.
 func TestSetupRechecksTheWriteDirectoryAfterCreatingTheTempFile(t *testing.T) {
 	dir, _ := setupProject(t)
-	outside := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(dir, ".claude")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(dir, ".claude")); err != nil {
-		t.Fatal(err)
-	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	outside := t.TempDir()
+	moved := filepath.Join(outside, "moved")
+	claude := filepath.Join(real, ".claude")
 
-	err = writeFileByRename(real, filepath.Join(real, ".claude", "settings.json"), []byte("{}"), 0o644)
+	prev := afterTempFileCreate
+	afterTempFileCreate = func() {
+		if err := os.Rename(claude, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(moved, claude); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { afterTempFileCreate = prev })
+
+	err = writeFileByRename(real, filepath.Join(claude, "settings.json"), []byte("{}"), 0o644)
 	if err == nil {
 		t.Fatal("the write succeeded although the target directory had been swapped for a symlink out of the project")
 	}
 	if !strings.Contains(err.Error(), "outside") {
 		t.Errorf("error = %q, want it to name the escape", err.Error())
 	}
-	assertNothingWritten(t, outside) // includes the temporary file
+	assertNothingWritten(t, moved) // includes the temporary file
+	assertNothingWritten(t, outside, "moved")
 }
 
 // Debt 88b33e5b, the window the re-check above left: after CreateTemp, the
