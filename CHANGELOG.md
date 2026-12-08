@@ -57,6 +57,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `total_dirs`; it is now counted as well, as `get-directory-tree` already
   counts it.
 
+### Security
+
+- **`setup` keeps its final move inside a held project directory.** Directory
+  creation, temporary-file creation and the final rename now go through
+  `os.Root`, so swapping a directory for a symlink after the last path check
+  cannot send a settings, skill, hooks or plugin file outside the project; the
+  write is refused instead.
+
 ## [1.1.3] - 2026-12-03
 
 ### Changed
