@@ -559,22 +559,16 @@ func TestSetupWritesEachFileByRename(t *testing.T) {
 	type move struct{ from, to string }
 	var moves []move
 	prev := renameFile
-	renameFile = func(from, to string) error {
+	renameFile = func(root *os.Root, from, to string) error {
 		moves = append(moves, move{from, to})
-		return prev(from, to)
+		return prev(root, from, to)
 	}
 	t.Cleanup(func() { renameFile = prev })
 
 	if _, _, code := runCLI(t, "setup"); code != -1 {
 		t.Fatalf("exit %d", code)
 	}
-	// macOS reports t.TempDir() under /var, a symlink to /private/var; the
-	// rename sees the resolved path, so compare against that.
-	real, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{filepath.Join(real, setupSettingsRel), filepath.Join(real, setupSkillRel), filepath.Join(real, setupCodexRel), filepath.Join(real, setupOpenCodeRel)}
+	want := []string{setupSettingsRel, setupSkillRel, setupCodexRel, setupOpenCodeRel}
 	if len(moves) != len(want) {
 		t.Fatalf("renames = %v, want one per file", moves)
 	}
@@ -598,11 +592,11 @@ func TestSetupWritesEachFileByRename(t *testing.T) {
 func TestSetupReportsTheFirstFileWrittenWhenTheSecondFails(t *testing.T) {
 	dir, _ := setupProject(t)
 	prev := renameFile
-	renameFile = func(from, to string) error {
+	renameFile = func(root *os.Root, from, to string) error {
 		if filepath.Base(to) == "SKILL.md" {
 			return errors.New("disk full")
 		}
-		return prev(from, to)
+		return prev(root, from, to)
 	}
 	t.Cleanup(func() { renameFile = prev })
 
@@ -635,7 +629,7 @@ func TestSetupReportsTheFirstFileWrittenWhenTheSecondFails(t *testing.T) {
 func TestSetupStopsAfterTheFirstFileFails(t *testing.T) {
 	dir, _ := setupProject(t)
 	prev := renameFile
-	renameFile = func(from, to string) error { return errors.New("read-only file system") }
+	renameFile = func(root *os.Root, from, to string) error { return errors.New("read-only file system") }
 	t.Cleanup(func() { renameFile = prev })
 
 	doc, code := runSetupJSON(t)

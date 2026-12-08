@@ -2,6 +2,8 @@ package commands
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,13 +64,19 @@ export const LlmFilesystem = async ({ directory }) => {
 var setupExecutable = os.Executable
 
 // renameFile is indirected so a test can fail the second of the two writes,
-// which no real filesystem does on demand.
-var renameFile = os.Rename
+// which no real filesystem does on demand. Both names are relative to root.
+var renameFile = func(root *os.Root, from, to string) error {
+	return root.Rename(from, to)
+}
 
 // beforeFinalMove runs between writing the temporary file and the final move,
 // so a test can swap a directory for a symlink exactly there; it does nothing
 // otherwise.
 var beforeFinalMove = func() {}
+
+// beforeRootRename runs after the last path check and immediately before the
+// move through root, so a test can exercise the final check-to-use window.
+var beforeRootRename = func() {}
 
 // Statuses a file can be reported with.
 const (
@@ -371,34 +379,63 @@ func applySetup(dir string, plans []setupPlan, dryRun bool) setupResult {
 	return res
 }
 
-// writeFileByRename writes content to a temporary file beside path and renames
-// it into place, so a reader sees the old file or the new one, never a mix.
+// writeFileByRename writes content to a temporary file beside path and moves
+// it into place through a handle on dir, so a reader sees the old file or the
+// new one, never a mix, and a swapped directory cannot send the move outside.
 //
 // dir is the resolved project directory, re-checked after the temporary file
 // exists: checkInsideProject ran before anything was written, and nothing
 // stopped a directory in the path being swapped for a symlink in between — the
 // check-to-use race (debt 88b33e5b). The temporary file's directory is where
 // the rename would land, so checking it there closes the window the plan left.
-// Writing the temporary file opens a second window before the rename, so the
-// directory is verified once more immediately before it. What remains is the
-// gap between that check and the rename call itself; closing it needs a move
-// relative to a held directory handle (os.Root.Rename, Go 1.25).
+// Writing the temporary file opens a second window before the move, so the
+// directory is verified once more immediately before it. The move itself is
+// relative to the held root (debt 9e3e7b46cd68bbce), closing the remaining
+// check-to-use window rather than trusting a path that can change underneath it.
 func writeFileByRename(dir, path string, content []byte, mode fs.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
-	name := tmp.Name()
+	defer func() { _ = root.Close() }()
+
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	parent := filepath.Dir(rel)
+	if err := root.MkdirAll(parent, 0o755); err != nil {
+		// The rooted mkdir refuses an escaping parent before the temporary file
+		// exists. Keep the established, path-specific diagnostic for that case.
+		if checkErr := checkInsideProject(dir, filepath.Dir(path)); checkErr != nil {
+			return fmt.Errorf("write %s: %w", path, checkErr)
+		}
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	suffix := make([]byte, 16)
+	if _, err := rand.Read(suffix); err != nil {
+		return fmt.Errorf("write %s: create temporary name: %w", path, err)
+	}
+	tmpRel := filepath.Join(parent, "."+filepath.Base(rel)+".tmp-"+hex.EncodeToString(suffix))
+	tmp, err := root.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	name := filepath.Join(dir, tmpRel)
+	removeTemp := func() {
+		if err := root.Remove(tmpRel); err != nil {
+			// A swapped parent makes the rooted cleanup refuse too. The temporary
+			// file is still ours, so remove that exact file through the old path.
+			_ = os.Remove(name)
+		}
+	}
 	// The re-check: the directory the rename will land in is the directory the
 	// temporary file just went into. If a component of it was swapped for a
 	// symlink leading out of the project since the plan, refuse now, and the
-	// os.Remove below takes the temporary file with it.
+	// cleanup below takes the temporary file with it.
 	if err := checkInsideProject(dir, filepath.Dir(path)); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(name)
+		removeTemp()
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	_, err = tmp.Write(content)
@@ -415,15 +452,16 @@ func writeFileByRename(dir, path string, content []byte, mode fs.FileMode) error
 		beforeFinalMove()
 		// The guard: writing, syncing and closing the temporary file took time
 		// in which a directory could have been swapped for a symlink, so verify
-		// again immediately before the move. On a refusal, os.Remove below
+		// again immediately before the move. On a refusal, the cleanup below
 		// follows the same link to the temporary file and takes it away.
 		err = checkInsideProject(dir, filepath.Dir(path))
 	}
 	if err == nil {
-		err = renameFile(name, path)
+		beforeRootRename()
+		err = renameFile(root, tmpRel, rel)
 	}
 	if err != nil {
-		_ = os.Remove(name)
+		removeTemp()
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
