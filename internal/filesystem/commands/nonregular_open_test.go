@@ -4,6 +4,7 @@ package commands
 
 import (
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,6 +189,105 @@ func TestCopyFileRefusesATreeHoldingAFIFOBeforeWriting(t *testing.T) {
 	dst := filepath.Join(root, "dst")
 
 	assertNotRegularRefusal(t, runCLIWithDeadline(t, "--format", "json", "copy-file", "--source", src, "--dest", dst), fifo)
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Errorf("destination exists after a refused copy (lstat err = %v)", err)
+	}
+}
+
+// socketIn binds a Unix-domain socket called name in a short temporary
+// directory. The bind path has a length limit (104 bytes on macOS), which a
+// t.TempDir path carrying the test name can exceed.
+func socketIn(t *testing.T, name string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, name)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Skip("unix socket unavailable:", err)
+	}
+	t.Cleanup(func() { l.Close() })
+	return path
+}
+
+// Epic 31 T1 review: a socket fails inside the nonblocking open itself (ENXIO
+// on Linux), before the descriptor can be stat'd, so every command reported
+// "no such device or address" instead of not a regular file. Each must name
+// it the same way as a FIFO.
+func TestCommandsRefuseASocketAsNotARegularFile(t *testing.T) {
+	sock := socketIn(t, "sock")
+	dst := filepath.Join(t.TempDir(), "copy")
+	for name, args := range map[string][]string{
+		"read-file":     {"read-file", "--path", sock},
+		"extract-lines": {"extract-lines", "--path", sock, "--start", "1", "--end", "2"},
+		"copy-file":     {"copy-file", "--source", sock, "--dest", dst},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertNotRegularRefusal(t, runCLIWithDeadline(t, append([]string{"--format", "json"}, args...)...), sock)
+		})
+	}
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Errorf("destination exists after a refused copy (lstat err = %v)", err)
+	}
+
+	t.Run("read-multiple-files", func(t *testing.T) {
+		got := runCLIWithDeadline(t, "--format", "json", "read-multiple-files", "--paths", sock)
+		if got.code != 1 {
+			t.Errorf("exit = %d, want 1", got.code)
+		}
+		if !strings.Contains(got.stdout, "not a regular file: "+sock) {
+			t.Errorf("body = %s, want not a regular file naming %s", got.stdout, sock)
+		}
+	})
+}
+
+// Epic 31 T1 review: the tree preflight follows a symlink to judge it, because
+// copyDir copies a link's target. A link to a regular file is a legitimate
+// entry and must still copy, with the target's content.
+func TestCopyFileCopiesATreeHoldingASymlinkToARegularFile(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("target"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("a.txt", filepath.Join(src, "link")); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(root, "dst")
+
+	got := runCLIWithDeadline(t, "--format", "json", "copy-file", "--source", src, "--dest", dst)
+
+	if got.code != -1 {
+		t.Errorf("exit = %d, want 0: %s", got.code, got.stdout)
+	}
+	assertFileContent(t, filepath.Join(dst, "link"), "target")
+}
+
+// Epic 31 T1 review: a link to a directory reached copyFile, which refused it
+// only after the entries before it had been written. The preflight refuses
+// the whole copy first and names the link.
+func TestCopyFileRefusesATreeHoldingASymlinkToADirectoryBeforeWriting(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(src, "z-link")
+	if err := os.Symlink("sub", link); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(root, "dst")
+
+	assertNotRegularRefusal(t, runCLIWithDeadline(t, "--format", "json", "copy-file", "--source", src, "--dest", dst), link)
 	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
 		t.Errorf("destination exists after a refused copy (lstat err = %v)", err)
 	}
