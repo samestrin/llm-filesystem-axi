@@ -271,3 +271,72 @@ func TestDocTruthGuardsFlagStaleClaims(t *testing.T) {
 		t.Errorf("the full reporting statement was flagged: %v", p)
 	}
 }
+
+// nonRegularStatementProblems guards Epic 31's behaviour where an agent reads
+// it: one sentence carrying both halves of the rule — reads and copies refuse
+// a FIFO, socket or device with "not a regular file" (a tree copy refuses
+// before writing anything), and sync-directories and compress-files skip one,
+// reporting it under `skipped` and exiting `0` when it is the only omission.
+// The anchor names the sentence, so the search sections' existing "not a
+// regular file" mentions cannot satisfy it.
+func nonRegularStatementProblems(body, anchor string) []string {
+	line := ""
+	for _, l := range strings.Split(body, "\n") {
+		if strings.Contains(l, anchor) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		return []string{"no line carries the non-regular-file statement (looking for: " + anchor + ")"}
+	}
+	var out []string
+	for _, want := range []string{
+		"`read-file`", "`read-multiple-files`", "`extract-lines`",
+		"`copy-file`", "`move-file`", "`sync-directories`", "`compress-files`",
+		"not a regular file", "`skipped`", "`0`",
+	} {
+		if !strings.Contains(line, want) {
+			out = append(out, "the statement is missing "+want)
+		}
+	}
+	return out
+}
+
+// Defends Epic 31 T4: both docs carry the non-regular-file behaviour. Without
+// this guard the sentence could rot away silently and an agent would again
+// expect a read or a copy to hang on a FIFO instead of answering.
+func TestDocsStateTheNonRegularFileBehaviour(t *testing.T) {
+	for _, doc := range []struct{ path, anchor string }{
+		{"../../../docs/llm-filesystem-commands.md", "No command hangs on a non-regular file"},
+		{"../../../README.md", "Nothing hangs on a non-regular file"},
+	} {
+		body, err := os.ReadFile(doc.path)
+		if err != nil {
+			t.Fatalf("reading %s: %v", doc.path, err)
+		}
+		for _, msg := range nonRegularStatementProblems(string(body), doc.anchor) {
+			t.Errorf("%s: %s", doc.path, msg)
+		}
+	}
+}
+
+// Proves the statement guard can fail: a body without the sentence (the
+// search sections' mentions alone) must be flagged, a reads-only statement
+// must be flagged for the missing copy and sync/compress parts, and the full
+// sentence must pass.
+func TestNonRegularStatementGuardFlagsMissingStatement(t *testing.T) {
+	anchor := "No command hangs on a non-regular file"
+	body := "`search-code` does not open FIFOs, sockets, devices or other non-regular files."
+	if p := nonRegularStatementProblems(body, anchor); len(p) != 1 {
+		t.Errorf("a body without the statement produced %v, want the missing-statement finding", p)
+	}
+	half := "No command hangs on a non-regular file: `read-file` refuses one with `not a regular file`."
+	if p := nonRegularStatementProblems(half, anchor); len(p) != 8 {
+		t.Errorf("the reads-only statement produced %v, want the eight missing findings", p)
+	}
+	full := "No command hangs on a non-regular file: `read-file`, `read-multiple-files`, `extract-lines` and `copy-file` refuse a FIFO, socket or device with `not a regular file` — a tree copy, `copy-file` or `move-file`'s copy fallback, preflights the source and refuses before writing anything — and `sync-directories` and `compress-files` skip one, reporting it under `skipped` and exiting `0` when a non-regular file is the only omission."
+	if p := nonRegularStatementProblems(full, anchor); len(p) != 0 {
+		t.Errorf("the full statement was flagged: %v", p)
+	}
+}
