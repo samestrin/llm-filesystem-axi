@@ -533,21 +533,32 @@ func TestSetupRefusesASymlinkLeadingOutOfTheProject(t *testing.T) {
 }
 
 // A link that stays inside the project is the user's own layout, not an
-// escape, and must keep working.
+// escape, and must keep working whether its target is relative or absolute.
 func TestSetupFollowsASymlinkInsideTheProject(t *testing.T) {
-	dir, _ := setupProject(t)
-	if err := os.Mkdir(filepath.Join(dir, "dotclaude"), 0o755); err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name   string
+		target func(string) string
+	}{
+		{"relative", func(string) string { return "dotclaude" }},
+		{"absolute", func(dir string) string { return filepath.Join(dir, "dotclaude") }},
 	}
-	if err := os.Symlink("dotclaude", filepath.Join(dir, ".claude")); err != nil {
-		t.Fatal(err)
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _ := setupProject(t)
+			if err := os.Mkdir(filepath.Join(dir, "dotclaude"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(tc.target(dir), filepath.Join(dir, ".claude")); err != nil {
+				t.Fatal(err)
+			}
 
-	if _, _, code := runCLI(t, "setup"); code != -1 {
-		t.Fatalf("exit %d, want 0", code)
-	}
-	if readOrEmpty(t, filepath.Join(dir, "dotclaude", "skills", "llm-filesystem", "SKILL.md")) != skill.Content {
-		t.Error("the skill was not written through the in-project link")
+			if _, _, code := runCLI(t, "setup"); code != -1 {
+				t.Fatalf("exit %d, want 0", code)
+			}
+			if readOrEmpty(t, filepath.Join(dir, "dotclaude", "skills", "llm-filesystem", "SKILL.md")) != skill.Content {
+				t.Error("the skill was not written through the in-project link")
+			}
+		})
 	}
 }
 
@@ -559,22 +570,16 @@ func TestSetupWritesEachFileByRename(t *testing.T) {
 	type move struct{ from, to string }
 	var moves []move
 	prev := renameFile
-	renameFile = func(from, to string) error {
+	renameFile = func(root *os.Root, from, to string) error {
 		moves = append(moves, move{from, to})
-		return prev(from, to)
+		return prev(root, from, to)
 	}
 	t.Cleanup(func() { renameFile = prev })
 
 	if _, _, code := runCLI(t, "setup"); code != -1 {
 		t.Fatalf("exit %d", code)
 	}
-	// macOS reports t.TempDir() under /var, a symlink to /private/var; the
-	// rename sees the resolved path, so compare against that.
-	real, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{filepath.Join(real, setupSettingsRel), filepath.Join(real, setupSkillRel), filepath.Join(real, setupCodexRel), filepath.Join(real, setupOpenCodeRel)}
+	want := []string{setupSettingsRel, setupSkillRel, setupCodexRel, setupOpenCodeRel}
 	if len(moves) != len(want) {
 		t.Fatalf("renames = %v, want one per file", moves)
 	}
@@ -598,11 +603,11 @@ func TestSetupWritesEachFileByRename(t *testing.T) {
 func TestSetupReportsTheFirstFileWrittenWhenTheSecondFails(t *testing.T) {
 	dir, _ := setupProject(t)
 	prev := renameFile
-	renameFile = func(from, to string) error {
+	renameFile = func(root *os.Root, from, to string) error {
 		if filepath.Base(to) == "SKILL.md" {
 			return errors.New("disk full")
 		}
-		return prev(from, to)
+		return prev(root, from, to)
 	}
 	t.Cleanup(func() { renameFile = prev })
 
@@ -635,7 +640,7 @@ func TestSetupReportsTheFirstFileWrittenWhenTheSecondFails(t *testing.T) {
 func TestSetupStopsAfterTheFirstFileFails(t *testing.T) {
 	dir, _ := setupProject(t)
 	prev := renameFile
-	renameFile = func(from, to string) error { return errors.New("read-only file system") }
+	renameFile = func(root *os.Root, from, to string) error { return errors.New("read-only file system") }
 	t.Cleanup(func() { renameFile = prev })
 
 	doc, code := runSetupJSON(t)
@@ -744,37 +749,54 @@ func TestSetupRefusesToReplaceASymlinkedTargetFile(t *testing.T) {
 // nothing stopped a directory in the path being swapped for a symlink between
 // that check and the rename — the check-to-use race. A write could then land
 // outside the project while every check had passed. writeFileByRename now
-// re-checks after CreateTemp, because the temporary file's directory is where
-// the rename will land. This exercises the re-check directly, since the race
-// itself cannot be scheduled from a test: .claude is already a symlink out of
-// the project by the time the write runs, so CreateTemp put the temporary file
-// outside — the re-check must refuse, remove that temporary file, and write
-// nothing on either side.
+// re-checks after creating the temporary file, because that file's directory is
+// where the rename will land. The afterTempFileCreate seam schedules the swap
+// after root.OpenFile but before that re-check: the guard must refuse, remove
+// the temporary file, and write nothing on either side.
 func TestSetupRechecksTheWriteDirectoryAfterCreatingTheTempFile(t *testing.T) {
 	dir, _ := setupProject(t)
-	outside := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(dir, ".claude")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(dir, ".claude")); err != nil {
-		t.Fatal(err)
-	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	outside := t.TempDir()
+	moved := filepath.Join(outside, "moved")
+	claude := filepath.Join(real, ".claude")
 
-	err = writeFileByRename(real, filepath.Join(real, ".claude", "settings.json"), []byte("{}"), 0o644)
+	prev := afterTempFileCreate
+	afterTempFileCreate = func() {
+		if err := os.Rename(claude, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(moved, claude); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { afterTempFileCreate = prev })
+
+	// If the first re-check is missing, restore the real directory before the
+	// second one. The write then succeeds, proving this test catches that mutant
+	// instead of relying on the later guard to reject the same swap.
+	prevFinalMove := beforeFinalMove
+	beforeFinalMove = func() {
+		if err := os.Remove(claude); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(moved, claude); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { beforeFinalMove = prevFinalMove })
+
+	err = writeFileByRename(real, filepath.Join(claude, "settings.json"), []byte("{}"), 0o644)
 	if err == nil {
 		t.Fatal("the write succeeded although the target directory had been swapped for a symlink out of the project")
 	}
 	if !strings.Contains(err.Error(), "outside") {
 		t.Errorf("error = %q, want it to name the escape", err.Error())
 	}
-	assertNothingWritten(t, outside) // includes the temporary file
+	assertNothingWritten(t, moved) // includes the temporary file
+	assertNothingWritten(t, outside, "moved")
 }
 
 // Debt 88b33e5b, the window the re-check above left: after CreateTemp, the
@@ -813,6 +835,39 @@ func TestSetupRefusesADirectorySwappedForASymlinkBeforeTheFinalMove(t *testing.T
 	}
 	if !strings.Contains(err.Error(), "outside the working directory") {
 		t.Errorf("error = %q, want it to name the escape", err.Error())
+	}
+	assertNothingWritten(t, moved) // neither settings.json nor the temporary file
+	assertNothingWritten(t, outside, "moved")
+}
+
+// Debt 9e3e7b46cd68bbce: the last check and the final move were separate
+// operations on a path, so a directory swapped between them sent the completed
+// file outside the project. This schedules that swap after the last check; only
+// a rename through the held project root can refuse the escape.
+func TestSetupFinalMoveCannotEscapeAfterTheLastRecheck(t *testing.T) {
+	dir, _ := setupProject(t)
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	moved := filepath.Join(outside, "moved")
+	claude := filepath.Join(real, ".claude")
+
+	prev := beforeRootRename
+	beforeRootRename = func() {
+		if err := os.Rename(claude, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(moved, claude); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { beforeRootRename = prev })
+
+	err = writeFileByRename(real, filepath.Join(claude, "settings.json"), []byte("{}"), 0o644)
+	if err == nil {
+		t.Fatal("the final move succeeded after .claude was swapped for a symlink out of the project")
 	}
 	assertNothingWritten(t, moved) // neither settings.json nor the temporary file
 	assertNothingWritten(t, outside, "moved")
