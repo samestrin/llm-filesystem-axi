@@ -473,9 +473,10 @@ func ReadMultipleFiles(opts ReadMultipleFilesOptions) (*ReadMultipleFilesResult,
 
 	for i, p := range paths {
 		info, serr := os.Stat(p)
-		if serr != nil || info.IsDir() {
+		if serr != nil || !info.Mode().IsRegular() {
 			// Not a readable file. Let the read pass report why, rather than
-			// guessing at a diagnosis from here.
+			// guessing at a diagnosis from here. A FIFO or socket comes here
+			// too, so a spent budget cannot mark it skipped unopened.
 			budgets[i] = -1
 			continue
 		}

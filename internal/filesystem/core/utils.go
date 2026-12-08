@@ -280,15 +280,20 @@ func checkTreeRegular(root string) error {
 		if err != nil || info.IsDir() || info.Mode().IsRegular() {
 			return nil
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			target, serr := os.Stat(p)
-			if serr != nil || target.Mode().IsRegular() {
-				return nil // the copy reports a dangling link itself
-			}
-		}
 		name := p
 		if rel, rerr := filepath.Rel(real, p); rerr == nil {
 			name = filepath.Join(root, rel)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, serr := os.Stat(p)
+			if serr != nil {
+				// A dangling link or a loop: the copy would fail on it after
+				// writing the entries before it.
+				return fmt.Errorf("cannot copy link %s: %w", name, serr)
+			}
+			if target.Mode().IsRegular() {
+				return nil
+			}
 		}
 		return fmt.Errorf("%w: %s", errNotRegularFile, name)
 	})
