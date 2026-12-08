@@ -16,7 +16,8 @@ func TestListDirectoryListsAFIFOAndExitsZero(t *testing.T) {
 	fifoIn(t, dir, "pipe")
 
 	got := runCLIWithDeadline(t, "--format", "json", "list-directory", "--path", dir, "--full")
-	if got.code != 0 {
+	// runCLI reports -1 when nothing called exitFunc, which is exit 0.
+	if got.code != -1 && got.code != 0 {
 		t.Fatalf("exit = %d, want 0: %s", got.code, got.stdout)
 	}
 	var doc struct {
