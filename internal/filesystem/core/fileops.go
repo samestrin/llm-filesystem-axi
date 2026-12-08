@@ -182,6 +182,10 @@ func copyDir(src, dst string) error {
 	return nil
 }
 
+// renamePath is os.Rename, swappable so a test can force the copy fallback a
+// cross-filesystem move takes.
+var renamePath = os.Rename
+
 // MoveFileOptions contains input parameters for MoveFile
 type MoveFileOptions struct {
 	Source      string
@@ -232,7 +236,7 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 	}
 
 	// Try rename first (works across same filesystem)
-	if err := os.Rename(srcPath, dstPath); err != nil {
+	if err := renamePath(srcPath, dstPath); err != nil {
 		// Fallback to copy + delete (cross-filesystem)
 		if srcInfo.IsDir() {
 			if err := copyDir(srcPath, dstPath); err != nil {
