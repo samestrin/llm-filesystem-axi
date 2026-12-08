@@ -23,7 +23,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- **A command no longer hangs on a FIFO, socket or device.** `read-file`, `read-multiple-files`, `extract-lines` and `copy-file` open through a guarded non-blocking open and refuse a non-regular file with `not a regular file`; a tree copy — `copy-file`, or the `move-file` copy fallback — preflights the source and refuses before any write. `sync-directories` and `compress-files` skip a non-regular entry, report it under `skipped`, and exit `0` when it is the only omission.
+- **Reads and copies no longer hang on a FIFO, socket or device.** `read-file`, `read-multiple-files`, `extract-lines` and `copy-file` open through a guarded non-blocking open and refuse a non-regular file with `not a regular file`; a tree copy — `copy-file`, or the `move-file` copy fallback — preflights the source and refuses before any write. `sync-directories` and `compress-files` skip a non-regular entry, report it under `skipped`, and exit `0` when it is the only omission. `list-directory` and `write-file` still block on a FIFO.
 - **A permission-denied failure names the path, not the flags.** When a
   command fails because a path could not be opened for lack of permission —
   for example `get-disk-usage`, `find-large-files` or `get-directory-tree` on
