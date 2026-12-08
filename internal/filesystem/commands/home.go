@@ -36,13 +36,18 @@ var listDirectory = core.ListDirectory
 // bin is the running executable rather than a name looked up on $PATH, so an
 // agent knows exactly what it is talking to. home is the tilde convention
 // itself, and cwd shows it in use.
+//
+// skipped is list-directory's own field: an entry the listing could not stat,
+// so a short landing listing is not mistaken for a whole one. It is nil, and
+// omitted, when nothing was skipped (epic 29 T1).
 type homeView struct {
-	About string                `json:"about"`
-	Bin   string                `json:"bin"`
-	Cwd   string                `json:"cwd"`
-	Home  string                `json:"home"`
-	Items []core.DirectoryEntry `json:"items"`
-	Total int                   `json:"total"`
+	About   string                `json:"about"`
+	Bin     string                `json:"bin"`
+	Cwd     string                `json:"cwd"`
+	Home    string                `json:"home"`
+	Items   []core.DirectoryEntry `json:"items"`
+	Total   int                   `json:"total"`
+	Skipped *core.SkipReport      `json:"skipped,omitempty"`
 }
 
 // tildePath abbreviates a path under the home directory to ~/..., and returns it
@@ -112,12 +117,15 @@ func buildHomeView(cwd string, cwdErr error) (homeView, []string) {
 
 	view.Items = res.Items
 	view.Total = res.Total
+	view.Skipped = res.Skipped
 
-	return view, []string{
+	// What the listing could not read comes first, as in list-directory: it,
+	// not an empty directory, may be why the listing is short.
+	return view, append(skippedHint(res.Skipped),
 		"List another directory: llm-filesystem list-directory --path <path>",
 		"Search file contents: llm-filesystem search-code --path . --pattern <text>",
 		"Full command reference: llm-filesystem --help",
-	}
+	)
 }
 
 // runHome renders the landing view through the normal output pipeline, so it
@@ -140,7 +148,7 @@ func runHome(_ *cobra.Command, _ []string) {
 			var sb strings.Builder
 			sb.WriteString(view.About + "\n\n")
 			sb.WriteString("bin: " + view.Bin + "\n")
-			sb.WriteString("cwd: " + view.Cwd + "\n\n")
+			sb.WriteString("cwd: " + view.Cwd + skippedNote(view.Skipped) + "\n\n")
 			for _, e := range view.Items {
 				suffix := ""
 				if e.IsDir {
