@@ -70,6 +70,9 @@ func CopyFile(opts CopyFileOptions) (*FileOpResult, error) {
 		if err := checkTreeLinks(srcPath, opts.AllowedDirs); err != nil {
 			return nil, err
 		}
+		if err := checkTreeRegular(srcPath); err != nil {
+			return nil, err
+		}
 		if err := checkTreeDest(srcPath, dstPath, opts.AllowedDirs); err != nil {
 			return nil, err
 		}
@@ -107,7 +110,10 @@ func CopyFile(opts CopyFileOptions) (*FileOpResult, error) {
 // whatever was already at the destination and left nothing to recover. A rename
 // either replaces the destination completely or not at all.
 func copyFile(src, dst string) error {
-	srcFile, err := os.Open(src)
+	// The guarded open refuses anything but a regular file: a FIFO would block
+	// here waiting for a writer, and a symlink to a directory arrives classed as
+	// a file because os.ReadDir does not follow links.
+	srcFile, err := openRegularPath(src)
 	if err != nil {
 		return err
 	}
@@ -116,11 +122,6 @@ func copyFile(src, dst string) error {
 	srcInfo, err := srcFile.Stat()
 	if err != nil {
 		return err
-	}
-	if srcInfo.IsDir() {
-		// filepath.Walk uses Lstat, so a symlink to a directory arrives here
-		// classed as a file. Refusing early keeps it from reaching the copy.
-		return fmt.Errorf("not a regular file: %s", src)
 	}
 
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".llmfs-copy-*")
@@ -239,6 +240,9 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 	if err := renamePath(srcPath, dstPath); err != nil {
 		// Fallback to copy + delete (cross-filesystem)
 		if srcInfo.IsDir() {
+			if err := checkTreeRegular(srcPath); err != nil {
+				return nil, err
+			}
 			if err := copyDir(srcPath, dstPath); err != nil {
 				return nil, fmt.Errorf("failed to move directory: %w", err)
 			}
