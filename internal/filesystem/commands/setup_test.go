@@ -817,3 +817,36 @@ func TestSetupRefusesADirectorySwappedForASymlinkBeforeTheFinalMove(t *testing.T
 	assertNothingWritten(t, moved) // neither settings.json nor the temporary file
 	assertNothingWritten(t, outside, "moved")
 }
+
+// Debt 9e3e7b46cd68bbce: the last check and the final move were separate
+// operations on a path, so a directory swapped between them sent the completed
+// file outside the project. This schedules that swap after the last check; only
+// a rename through the held project root can refuse the escape.
+func TestSetupFinalMoveCannotEscapeAfterTheLastRecheck(t *testing.T) {
+	dir, _ := setupProject(t)
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	moved := filepath.Join(outside, "moved")
+	claude := filepath.Join(real, ".claude")
+
+	prev := beforeRootRename
+	beforeRootRename = func() {
+		if err := os.Rename(claude, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(moved, claude); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { beforeRootRename = prev })
+
+	err = writeFileByRename(real, filepath.Join(claude, "settings.json"), []byte("{}"), 0o644)
+	if err == nil {
+		t.Fatal("the final move succeeded after .claude was swapped for a symlink out of the project")
+	}
+	assertNothingWritten(t, moved) // neither settings.json nor the temporary file
+	assertNothingWritten(t, outside, "moved")
+}
