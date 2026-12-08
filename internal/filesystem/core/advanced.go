@@ -923,6 +923,10 @@ type SyncResult struct {
 	Failures    []string `json:"failures,omitempty"`
 	DryRun      bool     `json:"dry_run,omitempty"`
 	Planned     []string `json:"planned,omitempty"`
+	// Skipped lists the non-regular source entries (a FIFO, a socket, a
+	// device) left uncopied by design, as "relpath: not a regular file". They
+	// are not failures, so they do not touch Success. Nil when none.
+	Skipped *SkipReport `json:"skipped,omitempty"`
 }
 
 // SyncDirectories synchronizes two directories
