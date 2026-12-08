@@ -30,10 +30,20 @@ if ! command -v fc-list >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! fc-list | grep -q "JetBrains Mono"; then
-  echo "error: '$FONT' is not installed. VHS would silently fall back to a serif font and still succeed. Install it first (for example 'apt install fonts-jetbrains-mono', or from https://www.jetbrains.com/lp/mono/) and re-run." >&2
-  exit 1
-fi
+# Match the font against captured text, not a pipe. `grep -q` exits on its
+# first match while fc-list is still writing, and under `set -o pipefail`
+# the writer dies of SIGPIPE, failing the pipeline and refusing a machine
+# that has the font — a real font list is hundreds of lines, past any pipe
+# buffer. A fc-list that fails is treated as the font not being verifiable,
+# never as a pass.
+fonts="$(fc-list 2>/dev/null || true)"
+case "$fonts" in
+  *"$FONT"*) ;;
+  *)
+    echo "error: '$FONT' is not installed. VHS would silently fall back to a serif font and still succeed. Install it first (for example 'apt install fonts-jetbrains-mono', or from https://www.jetbrains.com/lp/mono/) and re-run." >&2
+    exit 1
+    ;;
+esac
 
 echo "Building the binary the tape runs..."
 make build

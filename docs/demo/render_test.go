@@ -46,10 +46,20 @@ const fcListNoFont = `#!/bin/sh
 exit 0
 `
 
-// fcListWithFont prints one line in fc-list's format, as an installed
-// JetBrains Mono looks to the script's grep.
+// fcListWithFont prints a long list the way a real machine does: the
+// JetBrains Mono line first, then hundreds of others. The length is the
+// point: a one-line list hides a pipefail refusal — `grep -q` exits on its
+// first match while fc-list is still writing, and under `set -o pipefail`
+// the writer dies of SIGPIPE and the script refuses a machine that has the
+// font. The happy path must exercise a list long enough to overflow any
+// pipe buffer.
 const fcListWithFont = `#!/bin/sh
 echo '/usr/share/fonts/truetype/jetbrains/JetBrainsMono-Regular.ttf: "JetBrains Mono":style=Regular'
+i=1
+while [ "$i" -le 300 ]; do
+  echo "/usr/share/fonts/x/font$i.ttf: \"Some Font $i\":style=Regular"
+  i=$((i+1))
+done
 exit 0
 `
 
