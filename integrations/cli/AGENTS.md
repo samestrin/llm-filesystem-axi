@@ -52,7 +52,7 @@ Every command takes `--help`. Run `llm-filesystem` with no arguments to see the 
 | `list-directory` | List a directory, with filtering, sorting and pagination |
 | `get-directory-tree` | Tree overview to a given `--depth` |
 
-`get-directory-tree` lists what it could not read below the root under `skipped`, with a count and `path: reason` entries, and still exits `0`; with `--include-files` a dangling symlink is listed there too, and a directory at `--depth` is not read by design so it is not a skip. An unreadable root is an error. A fully readable tree has no `skipped` field.
+`get-directory-tree` shows a symlink — to a directory, to a file or dangling — as a `type: symlink` leaf that is never followed and never counted in the totals; a link to a file shows only with `--include-files`. It lists what it could not read below the root under `skipped`, with a count and `path: reason` entries, and still exits `0`; a symlink is a leaf, not a skip, and a directory at `--depth` is not read by design so it is not a skip. An unreadable root is an error. A fully readable tree has no `skipped` field.
 
 **Search**
 

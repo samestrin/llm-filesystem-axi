@@ -60,6 +60,8 @@ A read that starts at or past the end of the file still succeeds — the remaind
 | `get-file-info` | Get file metadata | `llm-filesystem get-file-info --path /tmp/test.txt` |
 | `create-directory` | Create a directory | `llm-filesystem create-directory --path /tmp/newdir` |
 
+`get-file-info` names a symlink with `symlink: true` and its raw `target` — the link's stored path exactly as written, unresolved — alongside the fields of what the link points to. A dangling link is described by its own link info instead of reported as missing; a loop or an unreachable target stays an error.
+
 ### Editing Files
 
 | Command | Description | Example |
@@ -86,7 +88,9 @@ An edit or a `large-write-file` of a file with more than one hard link, or in a 
 | `list-directory` | List directory contents | `llm-filesystem list-directory --path /tmp` |
 | `get-directory-tree` | Get directory tree | `llm-filesystem get-directory-tree --path /tmp --depth 3` |
 
-`get-directory-tree` lists what it could not read below the root under `skipped`, with a count and `path: reason` entries, and still exits `0`; with `--include-files` a dangling symlink is listed there too, and a directory at `--depth` is not read by design so it is not a skip. An unreadable root is an error. A fully readable tree has no `skipped` field.
+`list-directory` names a symlink as `type: symlink` — a link to a file, a link to a directory, a dangling link or a loop is listed as itself, never followed — in the TOON and JSON output, which carry a `type` field; the text format has no type column and shows a link like any other entry — and an entry it cannot stat is reported under `skipped` with a count and `path: reason` entries while the listing still exits `0`.
+
+`get-directory-tree` shows a symlink — to a directory, to a file or dangling — as a `type: symlink` leaf marked `(symlink)` in text output, never followed and never counted in the totals, so a link back up the tree cannot loop; a link to a file shows only with `--include-files`. It lists what it could not read below the root under `skipped`, with a count and `path: reason` entries, and still exits `0`; a symlink is a leaf, not a skip, and a directory at `--depth` is not read by design so it is not a skip. An unreadable root is an error. A fully readable tree has no `skipped` field.
 
 ### Search Operations
 
