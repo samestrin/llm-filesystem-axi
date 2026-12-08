@@ -300,8 +300,17 @@ func fitToBudget(s string, maxSize int64) (string, bool) {
 // openRegularPath is openRegularFile with the path in its refusal. A FIFO or
 // device opened with a blocking open waits for a writer forever, so every read
 // open in these commands goes through it.
+//
+// A socket fails inside the open itself (ENXIO) rather than at the stat, so a
+// failed open is checked against the path: one that exists but is not a
+// regular file gets the same refusal, and any other failure keeps its error.
 func openRegularPath(path string) (*os.File, error) {
 	file, err := openRegularFile(path)
+	if err != nil && !errors.Is(err, errNotRegularFile) {
+		if info, serr := os.Stat(path); serr == nil && !info.Mode().IsRegular() && !info.IsDir() {
+			err = errNotRegularFile
+		}
+	}
 	if errors.Is(err, errNotRegularFile) {
 		return nil, fmt.Errorf("%w: %s", errNotRegularFile, path)
 	}
