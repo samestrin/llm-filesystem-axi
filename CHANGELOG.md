@@ -12,6 +12,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Building from source needs Go 1.25.** `go.mod`, CI and the release build move from Go 1.24 to 1.25, so the setup command can use the `os.Root` file operations 1.25 adds. The released binaries are static, so nobody installing one is affected.
 - **The home view reports what its listing skipped, and a listed symlink's size is documented.** The home view now carries `list-directory`'s `skipped` field, so a short landing listing is not mistaken for a whole one, and the commands doc says a symlink's `size` in `list-directory` is the link's own length while `get-file-info` describes the target.
 - **`list-directory`, `get-file-info` and `get-directory-tree` name a symlink as one.** `list-directory` lists a link as `type: symlink` in its TOON and JSON output and reports an entry it cannot stat under `skipped`; `get-directory-tree` shows a link as an unfollowed `symlink` leaf that is never counted in the totals; and `get-file-info` adds `symlink: true` and the link's raw `target`, describing a dangling link by its own info instead of failing.
 - **`search-and-replace` locks only the files it writes.** It reads and
