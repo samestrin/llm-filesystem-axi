@@ -1,8 +1,13 @@
 package core
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -209,5 +214,170 @@ func TestSearchAndReplaceDoesNotSkipADirectorySymlink(t *testing.T) {
 	}
 	if len(res.Skipped) != 0 {
 		t.Errorf("a directory symlink was reported as skipped: %+v", res.Skipped)
+	}
+}
+
+// compressWithin runs CompressFiles off the test goroutine, so a regression
+// that opens a FIFO fails the test at the deadline instead of hanging the suite.
+func compressWithin(t *testing.T, format, output string, paths ...string) *CompressResult {
+	t.Helper()
+	type outcome struct {
+		res *CompressResult
+		err error
+	}
+	ch := make(chan outcome, 1)
+	go func() {
+		res, err := CompressFiles(CompressFilesOptions{Paths: paths, Output: output, Format: format})
+		ch <- outcome{res, err}
+	}()
+	select {
+	case got := <-ch:
+		if got.err != nil {
+			t.Fatalf("CompressFiles: %v", got.err)
+		}
+		return got.res
+	case <-time.After(5 * time.Second):
+		t.Fatal("CompressFiles did not return: opening the FIFO blocked")
+		return nil
+	}
+}
+
+// Epic 31 T3: compress-files --paths <dir holding a FIFO> hung forever, because
+// the walk handed the FIFO to os.Open. It is skipped and listed under skipped
+// with "not a regular file", not counted as a failure, and the run still
+// succeeds; the archive lacks it and its other entries are intact. A symlink to
+// a FIFO is the same case seen through a link.
+func TestCompressFilesSkipsAFIFOInADirectoryInput(t *testing.T) {
+	for _, format := range compressFormats {
+		t.Run(format, func(t *testing.T) {
+			root := t.TempDir()
+			src := filepath.Join(root, "src")
+			if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			fifo := filepath.Join(src, "pipe")
+			if err := makeFIFO(fifo); err != nil {
+				t.Skip("mkfifo unavailable:", err)
+			}
+			link := filepath.Join(src, "link-to-pipe")
+			if err := os.Symlink(fifo, link); err != nil {
+				t.Skip("cannot create a symlink:", err)
+			}
+			for name, body := range map[string]string{"a.txt": "a", "sub/b.txt": "b"} {
+				if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := filepath.Join(t.TempDir(), "out."+format)
+
+			res := compressWithin(t, format, out, src)
+
+			if res.FilesAdded != 2 || res.Failed != 0 || !res.Success {
+				t.Errorf("want files_added 2, failed 0, success true; got %+v", res)
+			}
+			if res.Skipped == nil {
+				t.Fatal("the FIFO was not listed under skipped")
+			}
+			want := []string{link + ": not a regular file", fifo + ": not a regular file"}
+			if res.Skipped.Count != 2 || strings.Join(res.Skipped.Paths, "\n") != strings.Join(want, "\n") {
+				t.Errorf("skipped = %+v, want %q", res.Skipped, want)
+			}
+
+			dest := t.TempDir()
+			if x := extract(t, out, dest); x.FilesExtracted != 2 || x.Failed != 0 {
+				t.Fatalf("extracting the archive: %+v", x)
+			}
+			for name, body := range map[string]string{"src/a.txt": "a", "src/sub/b.txt": "b"} {
+				if got, err := os.ReadFile(filepath.Join(dest, name)); err != nil || string(got) != body {
+					t.Errorf("%s = %q (%v), want %q", name, got, err, body)
+				}
+			}
+			for _, name := range []string{"src/pipe", "src/link-to-pipe"} {
+				if _, err := os.Lstat(filepath.Join(dest, name)); !os.IsNotExist(err) {
+					t.Errorf("%s is in the archive (lstat: %v)", name, err)
+				}
+			}
+		})
+	}
+}
+
+// A FIFO named directly as an input hung the same way. With every input
+// skipped the run writes a valid empty archive and says so exactly: files_added
+// 0, skipped.count the number of inputs skipped, success true (owner answer,
+// epic 31 Q1).
+func TestCompressFilesAllSkippedWritesAnEmptyArchive(t *testing.T) {
+	for _, format := range compressFormats {
+		t.Run(format, func(t *testing.T) {
+			root := t.TempDir()
+			fifo := filepath.Join(root, "pipe")
+			if err := makeFIFO(fifo); err != nil {
+				t.Skip("mkfifo unavailable:", err)
+			}
+			onlyPipe := filepath.Join(root, "d")
+			if err := os.Mkdir(onlyPipe, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			inner := filepath.Join(onlyPipe, "inner")
+			if err := makeFIFO(inner); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "out."+format)
+
+			res := compressWithin(t, format, out, fifo, onlyPipe)
+
+			if res.FilesAdded != 0 || res.Failed != 0 || !res.Success {
+				t.Errorf("want files_added 0, failed 0, success true; got %+v", res)
+			}
+			want := []string{fifo + ": not a regular file", inner + ": not a regular file"}
+			if res.Skipped == nil || res.Skipped.Count != 2 || strings.Join(res.Skipped.Paths, "\n") != strings.Join(want, "\n") {
+				t.Errorf("skipped = %+v, want %q", res.Skipped, want)
+			}
+			if x := extract(t, out, t.TempDir()); x.FilesExtracted != 0 || x.Failed != 0 {
+				t.Errorf("the empty archive does not extract cleanly: %+v", x)
+			}
+		})
+	}
+}
+
+// A clean run has nothing skipped, so skipped is omitted rather than printed
+// as a zero count.
+func TestCompressFilesOmitsSkippedWhenNothingWas(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := compress(t, "zip", filepath.Join(t.TempDir(), "out.zip"), src); res.Skipped != nil {
+		t.Errorf("skipped = %+v on a clean run, want nil", res.Skipped)
+	}
+}
+
+// addToZip and addToTar keep a guarded open: a path that became a FIFO after
+// the walk checked it (the stat/open race) is refused with "not a regular
+// file" instead of blocking the open, and nothing is written for it.
+func TestCompressAddersRefuseAFIFO(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "pipe")
+	if err := makeFIFO(fifo); err != nil {
+		t.Skip("mkfifo unavailable:", err)
+	}
+	adders := map[string]func() error{
+		"zip": func() error { return addToZip(zip.NewWriter(io.Discard), fifo, "pipe") },
+		"tar": func() error { return addToTar(tar.NewWriter(io.Discard), fifo, "pipe") },
+	}
+	for name, add := range adders {
+		t.Run(name, func(t *testing.T) {
+			ch := make(chan error, 1)
+			go func() { ch <- add() }()
+			select {
+			case err := <-ch:
+				if !errors.Is(err, errNotRegularFile) {
+					t.Errorf("err = %v, want %v", err, errNotRegularFile)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the adder did not return: opening the FIFO blocked")
+			}
+		})
 	}
 }

@@ -195,15 +195,21 @@ type CompressFilesOptions struct {
 // and an add error were each skipped and the run still printed success: true.
 // Failures is a sample of at most maxPlannedPaths "path: reason" lines; Failed
 // is the true count. Overwritten is true when Output already existed.
+//
+// Skipped lists inputs that are not regular files (a FIFO, a socket, a
+// device), which were never opened: opening a FIFO blocked until a writer
+// connected, so the run hung (epic 31 T3). A skip is not a failure, so a run
+// whose every input was skipped writes an empty archive and succeeds.
 type CompressResult struct {
-	Output      string   `json:"output"`
-	Format      string   `json:"format"`
-	Size        int64    `json:"size"`
-	FilesAdded  int      `json:"files_added"`
-	Overwritten bool     `json:"overwritten"`
-	Failed      int      `json:"failed"`
-	Failures    []string `json:"failures,omitempty"`
-	Success     bool     `json:"success"`
+	Output      string      `json:"output"`
+	Format      string      `json:"format"`
+	Size        int64       `json:"size"`
+	FilesAdded  int         `json:"files_added"`
+	Overwritten bool        `json:"overwritten"`
+	Failed      int         `json:"failed"`
+	Failures    []string    `json:"failures,omitempty"`
+	Skipped     *SkipReport `json:"skipped,omitempty"`
+	Success     bool        `json:"success"`
 }
 
 // CompressFiles compresses files into an archive
@@ -331,6 +337,7 @@ func CompressFiles(opts CompressFilesOptions) (*CompressResult, error) {
 		Overwritten: overwritten,
 		Failed:      tally.failed,
 		Failures:    tally.failures,
+		Skipped:     tally.skipped.report(),
 		Success:     tally.failed == 0,
 	}, nil
 }
@@ -360,7 +367,20 @@ func failInput(tally *extractTally, path string, err error) {
 // skip is the archive being written. An --output inside a directory input was
 // walked into the archive, so the archive held a truncated copy of itself and
 // counted it as an added file.
+//
+// An input, or an entry met while walking one, that is not a regular file is
+// listed in the tally's skipped and never handed to add. A directory symlink
+// is the exception skipNonRegular leaves silent; here it still reaches add,
+// which fails it as before rather than dropping it unreported.
 func addInputs(paths []string, tally *extractTally, skip string, add func(filePath, name string) error) {
+	nonRegular := func(path string, info os.FileInfo) bool {
+		skip, reason := skipNonRegular(path, info)
+		if skip && reason != "" {
+			tally.skipped.add(path, errors.New(reason))
+			return true
+		}
+		return false
+	}
 	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
@@ -369,6 +389,9 @@ func addInputs(paths []string, tally *extractTally, skip string, add func(filePa
 		}
 
 		if !info.IsDir() {
+			if nonRegular(path, info) {
+				continue
+			}
 			if err := add(path, filepath.Base(path)); err != nil {
 				failInput(tally, path, err)
 				continue
@@ -386,6 +409,9 @@ func addInputs(paths []string, tally *extractTally, skip string, add func(filePa
 				return nil
 			}
 			if skip != "" && filePath == skip {
+				return nil
+			}
+			if nonRegular(filePath, info) {
 				return nil
 			}
 			relPath, err := filepath.Rel(filepath.Dir(path), filePath)
@@ -413,8 +439,10 @@ func createZipArchive(paths []string, w io.Writer, tally *extractTally, skip str
 	return zipWriter.Close()
 }
 
+// addToZip and addToTar open through openRegularFile, so a path replaced by a
+// FIFO after addInputs checked it fails instead of blocking the open.
 func addToZip(zipWriter *zip.Writer, filePath, name string) error {
-	file, err := os.Open(filePath)
+	file, err := openRegularFile(filePath)
 	if err != nil {
 		return err
 	}
@@ -446,7 +474,7 @@ func createTarGzArchive(paths []string, w io.Writer, tally *extractTally, skip s
 }
 
 func addToTar(tarWriter *tar.Writer, filePath, name string) error {
-	file, err := os.Open(filePath)
+	file, err := openRegularFile(filePath)
 	if err != nil {
 		return err
 	}
@@ -524,6 +552,9 @@ type extractTally struct {
 	bytes      int64
 	entries    int
 	stopped    bool
+
+	// Compression only: inputs that are not regular files, never opened.
+	skipped SkipReport
 }
 
 // admit counts one archive entry against the entry cap. It returns false once
@@ -923,6 +954,10 @@ type SyncResult struct {
 	Failures    []string `json:"failures,omitempty"`
 	DryRun      bool     `json:"dry_run,omitempty"`
 	Planned     []string `json:"planned,omitempty"`
+	// Skipped lists the non-regular source entries (a FIFO, a socket, a
+	// device) left uncopied by design, as "relpath: not a regular file". They
+	// are not failures, so they do not touch Success. Nil when none.
+	Skipped *SkipReport `json:"skipped,omitempty"`
 }
 
 // SyncDirectories synchronizes two directories
@@ -984,6 +1019,7 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 	var planned []string
 	var failures []string
 	var failed int
+	var skipped SkipReport
 
 	// dirs_created counts directories CREATED, not directories visited:
 	// MkdirAll returns nil for one that already exists, so a sync into a
@@ -1041,6 +1077,15 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 				dirsCreated++
 			}
 		} else {
+			// A FIFO blocks copyFile's open until a writer connects, so a sync
+			// over a tree holding one hung (epic 31 T2). A non-regular entry,
+			// or a link to one, is listed under skipped and never opened. A
+			// link to a directory (reason "") still reaches copyFile, which
+			// refuses it as a failure, as before.
+			if skip, reason := skipNonRegular(path, info); skip && reason != "" {
+				skipped.add(relPath, errors.New(reason))
+				return nil
+			}
 			if !opts.DryRun {
 				// copyFile takes (src, dst). This passed (dst, src), so it
 				// opened a destination that did not exist yet and failed.
@@ -1070,17 +1115,23 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 		Failures:    failures,
 		DryRun:      opts.DryRun,
 		Planned:     planned,
+		Skipped:     skipped.report(),
 	}, nil
 }
 
 // syncReplacements counts the source files whose destination already exists,
 // with a sample of their relative paths. A sync replaced them, a newer file
-// with older content included, with no --confirm (EST-8264).
+// with older content included, with no --confirm (EST-8264). A non-regular
+// source entry is skipped by the sync, so it replaces nothing and is not
+// counted.
 func syncReplacements(src, dst string) (int, []string) {
 	n := 0
 	var sample []string
 	_ = filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
+			return nil
+		}
+		if skip, reason := skipNonRegular(path, info); skip && reason != "" {
 			return nil
 		}
 		rel, err := filepath.Rel(src, path)
