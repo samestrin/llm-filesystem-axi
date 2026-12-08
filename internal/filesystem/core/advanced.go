@@ -196,14 +196,15 @@ type CompressFilesOptions struct {
 // Failures is a sample of at most maxPlannedPaths "path: reason" lines; Failed
 // is the true count. Overwritten is true when Output already existed.
 type CompressResult struct {
-	Output      string   `json:"output"`
-	Format      string   `json:"format"`
-	Size        int64    `json:"size"`
-	FilesAdded  int      `json:"files_added"`
-	Overwritten bool     `json:"overwritten"`
-	Failed      int      `json:"failed"`
-	Failures    []string `json:"failures,omitempty"`
-	Success     bool     `json:"success"`
+	Output      string      `json:"output"`
+	Format      string      `json:"format"`
+	Size        int64       `json:"size"`
+	FilesAdded  int         `json:"files_added"`
+	Overwritten bool        `json:"overwritten"`
+	Failed      int         `json:"failed"`
+	Failures    []string    `json:"failures,omitempty"`
+	Skipped     *SkipReport `json:"skipped,omitempty"`
+	Success     bool        `json:"success"`
 }
 
 // CompressFiles compresses files into an archive
