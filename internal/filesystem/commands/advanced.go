@@ -139,24 +139,38 @@ func compressFilesCmd() *cobra.Command {
 			}
 			OutputResultAXI(result, nil,
 				func() []string {
-					if result.Failed == 0 {
-						return nil
+					var steps []string
+					if result.Failed > 0 {
+						step := fmt.Sprintf("Not added (%d): %s",
+							result.Failed, strings.Join(result.Failures, "; "))
+						if more := result.Failed - len(result.Failures); more > 0 {
+							step += fmt.Sprintf("; and %d more", more)
+						}
+						steps = append(steps, step)
 					}
-					step := fmt.Sprintf("Not added (%d): %s",
-						result.Failed, strings.Join(result.Failures, "; "))
-					if more := result.Failed - len(result.Failures); more > 0 {
-						step += fmt.Sprintf("; and %d more", more)
+					// A skip is not a failure (it was never opened), so it
+					// has its own step rather than search's "Not read".
+					if s := result.Skipped; s != nil {
+						step := fmt.Sprintf("Skipped (%d): %s", s.Count, strings.Join(s.Paths, "; "))
+						if more := s.Count - len(s.Paths); more > 0 {
+							step += fmt.Sprintf("; and %d more", more)
+						}
+						steps = append(steps, step)
 					}
-					return []string{step}
+					return steps
 				},
 				func() string {
 					overwrote := ""
 					if result.Overwritten {
 						overwrote = ", replaced the existing file"
 					}
-					return fmt.Sprintf("Created %s (%s format%s)\n%d files added, %d failed, %d bytes",
+					skipped := ""
+					if result.Skipped != nil {
+						skipped = fmt.Sprintf(", %d skipped", result.Skipped.Count)
+					}
+					return fmt.Sprintf("Created %s (%s format%s)\n%d files added, %d failed%s, %d bytes",
 						result.Output, result.Format, overwrote,
-						result.FilesAdded, result.Failed, result.Size)
+						result.FilesAdded, result.Failed, skipped, result.Size)
 				})
 
 			// As in extract-archive: the result first, so the caller learns which
