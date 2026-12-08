@@ -542,6 +542,49 @@ func TestListDirectoryNamesSymlinks(t *testing.T) {
 	}
 }
 
+// One live link has two honest sizes: list-directory lstats, so it reports
+// the link's own length, len(target); get-file-info stats, so it reports the
+// target file's size. Neither was pinned, so a change to either side could
+// make the two commands disagree silently (epic 29 T2). The target is sized
+// unlike its path, so the test cannot pass with the two swapped.
+func TestListedSymlinkSizeIsLinkLengthAndFileInfoIsTargetSize(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.txt")
+	content := strings.Repeat("x", len(target)+100)
+	if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	res, err := ListDirectory(ListDirectoryOptions{Path: dir})
+	if err != nil {
+		t.Fatalf("ListDirectory: %v", err)
+	}
+	var listed *DirectoryEntry
+	for i := range res.Items {
+		if res.Items[i].Name == "link" {
+			listed = &res.Items[i]
+		}
+	}
+	if listed == nil {
+		t.Fatalf("link not listed: %+v", res.Items)
+	}
+	if listed.Size != int64(len(target)) {
+		t.Errorf("list-directory size = %d, want %d (the link's own length, len(target))", listed.Size, len(target))
+	}
+
+	info, err := GetFileInfo(GetFileInfoOptions{Path: link})
+	if err != nil {
+		t.Fatalf("GetFileInfo: %v", err)
+	}
+	if info.Size != int64(len(content)) {
+		t.Errorf("get-file-info size = %d, want %d (the target file's size)", info.Size, len(content))
+	}
+}
+
 // An entry whose Info failed was dropped with a bare continue, so the listing
 // answered as if the directory held one fewer entry and said nothing. It must
 // be reported under skipped by full path, and total must not count it. A real
