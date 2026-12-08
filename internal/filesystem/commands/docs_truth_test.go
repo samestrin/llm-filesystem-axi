@@ -277,7 +277,9 @@ func TestDocTruthGuardsFlagStaleClaims(t *testing.T) {
 // a FIFO, socket or device with "not a regular file" (a tree copy refuses
 // before writing anything), and sync-directories and compress-files skip one,
 // reporting it under `skipped` and exiting `0` when it is the only omission.
-// The anchor names the sentence, so the search sections' existing "not a
+// The claim is scoped to reading and copying commands: the docs must not claim
+// more than the code does, and list-directory and write-file still block on a
+// FIFO. The anchor names the sentence, so the search sections' existing "not a
 // regular file" mentions cannot satisfy it.
 func nonRegularStatementProblems(body, anchor string) []string {
 	line := ""
@@ -308,8 +310,8 @@ func nonRegularStatementProblems(body, anchor string) []string {
 // expect a read or a copy to hang on a FIFO instead of answering.
 func TestDocsStateTheNonRegularFileBehaviour(t *testing.T) {
 	for _, doc := range []struct{ path, anchor string }{
-		{"../../../docs/llm-filesystem-commands.md", "No command hangs on a non-regular file"},
-		{"../../../README.md", "Nothing hangs on a non-regular file"},
+		{"../../../docs/llm-filesystem-commands.md", "No read or copy command hangs on a non-regular file"},
+		{"../../../README.md", "No read or copy command hangs on a non-regular file"},
 	} {
 		body, err := os.ReadFile(doc.path)
 		if err != nil {
@@ -326,16 +328,16 @@ func TestDocsStateTheNonRegularFileBehaviour(t *testing.T) {
 // must be flagged for the missing copy and sync/compress parts, and the full
 // sentence must pass.
 func TestNonRegularStatementGuardFlagsMissingStatement(t *testing.T) {
-	anchor := "No command hangs on a non-regular file"
+	anchor := "No read or copy command hangs on a non-regular file"
 	body := "`search-code` does not open FIFOs, sockets, devices or other non-regular files."
 	if p := nonRegularStatementProblems(body, anchor); len(p) != 1 {
 		t.Errorf("a body without the statement produced %v, want the missing-statement finding", p)
 	}
-	half := "No command hangs on a non-regular file: `read-file` refuses one with `not a regular file`."
+	half := "No read or copy command hangs on a non-regular file: `read-file` refuses one with `not a regular file`."
 	if p := nonRegularStatementProblems(half, anchor); len(p) != 8 {
 		t.Errorf("the reads-only statement produced %v, want the eight missing findings", p)
 	}
-	full := "No command hangs on a non-regular file: `read-file`, `read-multiple-files`, `extract-lines` and `copy-file` refuse a FIFO, socket or device with `not a regular file` — a tree copy, `copy-file` or `move-file`'s copy fallback, preflights the source and refuses before writing anything — and `sync-directories` and `compress-files` skip one, reporting it under `skipped` and exiting `0` when a non-regular file is the only omission."
+	full := "No read or copy command hangs on a non-regular file: `read-file`, `read-multiple-files`, `extract-lines` and `copy-file` refuse a FIFO, socket or device with `not a regular file` — a tree copy, `copy-file` or `move-file`'s copy fallback, preflights the source and refuses before writing anything — and `sync-directories` and `compress-files` skip one, reporting it under `skipped` and exiting `0` when a non-regular file is the only omission. `list-directory` and `write-file` still block on a FIFO today; they are outside this rule."
 	if p := nonRegularStatementProblems(full, anchor); len(p) != 0 {
 		t.Errorf("the full statement was flagged: %v", p)
 	}
