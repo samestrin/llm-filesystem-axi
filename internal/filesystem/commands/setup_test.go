@@ -774,6 +774,20 @@ func TestSetupRechecksTheWriteDirectoryAfterCreatingTheTempFile(t *testing.T) {
 	}
 	t.Cleanup(func() { afterTempFileCreate = prev })
 
+	// If the first re-check is missing, restore the real directory before the
+	// second one. The write then succeeds, proving this test catches that mutant
+	// instead of relying on the later guard to reject the same swap.
+	prevFinalMove := beforeFinalMove
+	beforeFinalMove = func() {
+		if err := os.Remove(claude); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(moved, claude); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { beforeFinalMove = prevFinalMove })
+
 	err = writeFileByRename(real, filepath.Join(claude, "settings.json"), []byte("{}"), 0o644)
 	if err == nil {
 		t.Fatal("the write succeeded although the target directory had been swapped for a symlink out of the project")

@@ -74,6 +74,10 @@ var renameFile = func(root *os.Root, from, to string) error {
 // otherwise.
 var beforeFinalMove = func() {}
 
+// afterTempFileCreate runs after the temporary file exists and before the
+// write directory is re-checked, so a test can exercise that check-to-use window.
+var afterTempFileCreate = func() {}
+
 // beforeRootRename runs after the last path check and immediately before the
 // move through root, so a test can exercise the final check-to-use window.
 var beforeRootRename = func() {}
@@ -383,15 +387,18 @@ func applySetup(dir string, plans []setupPlan, dryRun bool) setupResult {
 // it into place through a handle on dir, so a reader sees the old file or the
 // new one, never a mix, and a swapped directory cannot send the move outside.
 //
-// dir is the resolved project directory, re-checked after the temporary file
-// exists: checkInsideProject ran before anything was written, and nothing
-// stopped a directory in the path being swapped for a symlink in between — the
-// check-to-use race (debt 88b33e5b). The temporary file's directory is where
-// the rename would land, so checking it there closes the window the plan left.
-// Writing the temporary file opens a second window before the move, so the
-// directory is verified once more immediately before it. The move itself is
-// relative to the held root (debt 9e3e7b46cd68bbce), closing the remaining
-// check-to-use window rather than trusting a path that can change underneath it.
+// dir is the resolved project directory. An approved symlinked parent is
+// resolved to a root-relative path for the rooted operations, so absolute and
+// relative links inside the project both work. The original path is re-checked
+// after the temporary file exists: checkInsideProject ran before anything was
+// written, and nothing stopped a directory in the path being swapped for a
+// symlink in between — the check-to-use race (debt 88b33e5b). The temporary
+// file's directory is where the rename would land, so checking it there closes
+// the window the plan left. Writing the temporary file opens a second window
+// before the move, so the directory is verified once more immediately before
+// it. The move itself is relative to the held root (debt 9e3e7b46cd68bbce),
+// closing the remaining check-to-use window rather than trusting a path that
+// can change underneath it.
 func writeFileByRename(dir, path string, content []byte, mode fs.FileMode) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -403,7 +410,12 @@ func writeFileByRename(dir, path string, content []byte, mode fs.FileMode) error
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
-	parent := filepath.Dir(rel)
+	resolvedParent, err := resolveInsideProject(dir, filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	parent := strings.TrimPrefix(resolvedParent, dir+string(filepath.Separator))
+	rel = filepath.Join(parent, filepath.Base(rel))
 	if err := root.MkdirAll(parent, 0o755); err != nil {
 		// The rooted mkdir refuses an escaping parent before the temporary file
 		// exists. Keep the established, path-specific diagnostic for that case.
@@ -421,7 +433,7 @@ func writeFileByRename(dir, path string, content []byte, mode fs.FileMode) error
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
-	name := filepath.Join(dir, tmpRel)
+	name := filepath.Join(filepath.Dir(path), filepath.Base(tmpRel))
 	removeTemp := func() {
 		if err := root.Remove(tmpRel); err != nil {
 			// A swapped parent makes the rooted cleanup refuse too. The temporary
@@ -429,6 +441,7 @@ func writeFileByRename(dir, path string, content []byte, mode fs.FileMode) error
 			_ = os.Remove(name)
 		}
 	}
+	afterTempFileCreate()
 	// The re-check: the directory the rename will land in is the directory the
 	// temporary file just went into. If a component of it was swapped for a
 	// symlink leading out of the project since the plan, refuse now, and the
@@ -480,6 +493,13 @@ func fileMode(path string) fs.FileMode {
 // part of target that exists; the rest does not exist yet and is created as
 // plain directories.
 func checkInsideProject(dir, target string) error {
+	_, err := resolveInsideProject(dir, target)
+	return err
+}
+
+// resolveInsideProject applies checkInsideProject's containment rule and
+// returns the resolved path for operations that need to follow an approved link.
+func resolveInsideProject(dir, target string) (string, error) {
 	existing, rest := target, ""
 	for {
 		if _, err := os.Lstat(existing); err == nil {
@@ -494,13 +514,13 @@ func checkInsideProject(dir, target string) error {
 	}
 	resolved, err := filepath.EvalSymlinks(existing)
 	if err != nil {
-		return fmt.Errorf("resolve %s: %w", existing, err)
+		return "", fmt.Errorf("resolve %s: %w", existing, err)
 	}
 	resolved = filepath.Join(resolved, rest)
 	if !strings.HasPrefix(resolved, dir+string(filepath.Separator)) {
-		return fmt.Errorf("%s resolves to %s, outside the working directory; refusing to write through it", target, resolved)
+		return "", fmt.Errorf("%s resolves to %s, outside the working directory; refusing to write through it", target, resolved)
 	}
-	return nil
+	return resolved, nil
 }
 
 // planHooksFile computes a merged hooks file (Claude Code's settings.json or
