@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	goaxi "github.com/samestrin/go-axi"
+	"github.com/samestrin/llm-filesystem-axi/internal/filesystem/core"
 )
 
 // AC13: bare `llm-filesystem` printed a cobra usage screen — the exact
@@ -226,5 +227,77 @@ func TestHomeBinUnderHomeIsAbbreviated(t *testing.T) {
 
 	if !strings.Contains(stdout, "bin: "+filepath.Join("~", "bin", "llm-filesystem")) {
 		t.Errorf("bin under home must print as ~/..., got %q", stdout)
+	}
+}
+
+// stageHomeSkip swaps listDirectory for one that reports a skipped entry, so a
+// test can reach the home view's skipped clause without an unreadable file —
+// which root, and a filesystem that ignores mode bits, can still read.
+func stageHomeSkip(t *testing.T) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	prev := listDirectory
+	listDirectory = func(opts core.ListDirectoryOptions) (*core.ListDirectoryResult, error) {
+		res, err := prev(opts)
+		if err != nil {
+			return nil, err
+		}
+		res.Skipped = &core.SkipReport{Count: 1, Paths: []string{"ghost.txt: permission denied"}}
+		return res, nil
+	}
+	t.Cleanup(func() { listDirectory = prev })
+}
+
+// Epic 29 T1: list-directory reported an entry it could not stat under
+// skipped, but the home view listed the same directory and dropped the report,
+// so a bare invocation showed a short listing as if it were whole. The home
+// view must carry skipped and name the entry in its help.
+func TestHomeViewReportsSkippedEntries(t *testing.T) {
+	stageHomeSkip(t)
+
+	stdout, _, _ := runCLI(t, []string{}...)
+
+	if !hasTOONField(stdout, "skipped") {
+		t.Errorf("home view dropped the listing's skipped report: %q", stdout)
+	}
+	if !strings.Contains(stdout, "ghost.txt: permission denied") {
+		t.Errorf("home view must name the skipped entry: %q", stdout)
+	}
+	if !strings.Contains(stdout, "Not read (1): ghost.txt: permission denied") {
+		t.Errorf("home help must carry the skipped hint: %q", stdout)
+	}
+}
+
+// The text format is a separate renderer, so the skipped note is pinned there
+// too: without it the text home view read like a whole listing.
+func TestHomeViewTextNotesSkippedEntries(t *testing.T) {
+	stageHomeSkip(t)
+
+	stdout, _, _ := runCLI(t, "--format", "text")
+
+	if !strings.Contains(stdout, "(1 skipped: could not be read)") {
+		t.Errorf("text home view must note the skipped entry: %q", stdout)
+	}
+	if !strings.Contains(stdout, "Not read (1): ghost.txt: permission denied") {
+		t.Errorf("text home view must name the skipped entry: %q", stdout)
+	}
+}
+
+// A clean directory must carry no skipped marker in any format: an empty
+// skipped field on every landing page would be noise an agent learns to ignore.
+func TestHomeViewCleanDirectoryHasNoSkippedMarker(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	toon, _, _ := runCLI(t, []string{}...)
+	if hasTOONField(toon, "skipped") || strings.Contains(toon, "Not read") {
+		t.Errorf("clean home view must carry no skipped marker: %q", toon)
+	}
+	text, _, _ := runCLI(t, "--format", "text")
+	if strings.Contains(text, "skipped") || strings.Contains(text, "Not read") {
+		t.Errorf("clean text home view must carry no skipped note: %q", text)
+	}
+	js, _, _ := runCLI(t, "--format", "json")
+	if strings.Contains(js, `"skipped"`) {
+		t.Errorf("clean JSON home view must omit skipped: %q", js)
 	}
 }

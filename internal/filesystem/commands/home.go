@@ -25,6 +25,11 @@ var getwd = os.Getwd
 // unreachable from the suite.
 var getExecutable = os.Executable
 
+// listDirectory is indirected like getwd: an entry the listing cannot stat is
+// otherwise unreachable on a filesystem, or as a user, that ignores mode bits,
+// so the home view's skipped clause could not be exercised.
+var listDirectory = core.ListDirectory
+
 // homeView is the content-first landing payload (AXI principle 6): identity,
 // one line of orientation, and live data from the working directory.
 //
@@ -91,7 +96,7 @@ func buildHomeView(cwd string, cwdErr error) (homeView, []string) {
 
 	view.Cwd = tildePath(cwd)
 
-	res, err := core.ListDirectory(core.ListDirectoryOptions{
+	res, err := listDirectory(core.ListDirectoryOptions{
 		Path:        cwd,
 		Page:        1,
 		PageSize:    homePageSize,
