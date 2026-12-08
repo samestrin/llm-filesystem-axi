@@ -91,6 +91,9 @@ func copyFileCmd() *cobra.Command {
 				return
 			}
 			OutputResult(result, func() string {
+				if result.SourceSymlink {
+					return fmt.Sprintf("Copied %s to %s (the source is a symlink; copied its target %s)", result.Source, result.Destination, result.Followed)
+				}
 				return fmt.Sprintf("Copied %s to %s", result.Source, result.Destination)
 			})
 		},

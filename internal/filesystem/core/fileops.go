@@ -21,6 +21,10 @@ type FileOpResult struct {
 	// was already gone (a success, not an error) cannot be read as a deletion.
 	Deleted *bool `json:"deleted,omitempty"`
 	Existed *bool `json:"existed,omitempty"`
+	// SourceSymlink and Followed are set by a copy whose source is a link:
+	// the link's target was copied, not the link, and Followed names it.
+	SourceSymlink bool   `json:"source_symlink,omitempty"`
+	Followed      string `json:"followed,omitempty"`
 }
 
 // CopyFileOptions contains input parameters for CopyFile
@@ -57,10 +61,23 @@ func CopyFile(opts CopyFileOptions) (*FileOpResult, error) {
 		return nil, err
 	}
 
-	// Check source exists
+	// Check source exists. A dangling link stays refused, but the error names
+	// the dead target as well as the link: "stat <link>" alone sends the
+	// caller looking for a link that is in fact there.
 	srcInfo, err := os.Stat(srcPath)
+	linkTarget, linkErr := os.Readlink(srcPath)
+	isLink := linkErr == nil
 	if err != nil {
+		if isLink && errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("source does not exist: %s is a symlink to %q, which does not exist: %w", srcPath, linkTarget, err)
+		}
 		return nil, fmt.Errorf("source does not exist: %w", err)
+	}
+	var followed string
+	if isLink {
+		if followed, err = filepath.EvalSymlinks(srcPath); err != nil {
+			return nil, fmt.Errorf("failed to resolve source link: %w", err)
+		}
 	}
 	if err := CheckNotIntoItself(srcPath, dstPath); err != nil {
 		return nil, err
@@ -94,11 +111,13 @@ func CopyFile(opts CopyFileOptions) (*FileOpResult, error) {
 	}
 
 	return &FileOpResult{
-		Source:      srcPath,
-		Destination: dstPath,
-		Success:     true,
-		Operation:   "copy",
-		Message:     "Copy completed successfully",
+		Source:        srcPath,
+		Destination:   dstPath,
+		Success:       true,
+		Operation:     "copy",
+		Message:       "Copy completed successfully",
+		SourceSymlink: isLink,
+		Followed:      followed,
 	}, nil
 }
 
