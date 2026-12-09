@@ -3,8 +3,10 @@
 package core
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -154,4 +156,65 @@ func TestMoveFileCrossFilesystemFallbackFailureKeepsTheSourceLink(t *testing.T) 
 	if len(entries) != 3 {
 		t.Errorf("directory holds %d entries, want link, full and real only (a temp name left behind?)", len(entries))
 	}
+}
+
+// Epic 32 T3 review: each step of moveLink that can fail must return its
+// error, or a move that never placed the link (or never removed the source)
+// reports success. These call moveLink directly to reach each step.
+func TestMoveLinkReturnsEachStepsError(t *testing.T) {
+	t.Run("temp name in a missing directory", func(t *testing.T) {
+		dir := t.TempDir()
+		src := filepath.Join(dir, "link")
+		if err := os.Symlink("real", src); err != nil {
+			t.Fatal(err)
+		}
+		if err := moveLink(src, filepath.Join(dir, "missing", "link"), "real"); err == nil {
+			t.Fatal("moveLink succeeded, want an error")
+		}
+		if got, err := os.Readlink(src); err != nil || got != "real" {
+			t.Errorf("source link = %q (err %v), want it left in place", got, err)
+		}
+	})
+
+	t.Run("link text the system refuses", func(t *testing.T) {
+		dir := t.TempDir()
+		src := filepath.Join(dir, "link")
+		if err := os.Symlink("real", src); err != nil {
+			t.Fatal(err)
+		}
+		dst := filepath.Join(dir, "moved")
+		// The symlink step's own error, not a later rename of a temp name
+		// that was never created: the caller is told why the move failed.
+		err := moveLink(src, dst, strings.Repeat("x", 70000))
+		var linkErr *os.LinkError
+		if !errors.As(err, &linkErr) || linkErr.Op != "symlink" {
+			t.Fatalf("error = %v, want the symlink step's error", err)
+		}
+		if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+			t.Errorf("destination exists after a failed link (lstat err = %v)", err)
+		}
+		if got, err := os.Readlink(src); err != nil || got != "real" {
+			t.Errorf("source link = %q (err %v), want it left in place", got, err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 {
+			t.Errorf("directory holds %d entries, want the source link only (a temp name left behind?)", len(entries))
+		}
+	})
+
+	t.Run("source that cannot be removed", func(t *testing.T) {
+		dir := t.TempDir()
+		src := filepath.Join(dir, "gone")
+		dst := filepath.Join(dir, "moved")
+		err := moveLink(src, dst, "real")
+		if err == nil {
+			t.Fatal("moveLink succeeded, want an error")
+		}
+		if !strings.Contains(err.Error(), dst) || !strings.Contains(err.Error(), src) {
+			t.Errorf("error = %v, want it to name the destination %s and the source %s", err, dst, src)
+		}
+	})
 }
