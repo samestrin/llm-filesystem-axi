@@ -174,6 +174,59 @@ func TestDeleteFileOfARegularFileCarriesNoSymlinkFields(t *testing.T) {
 	}
 }
 
+// Epic 32 T4 review finding 1: the text note is skipped for anything that is
+// not a link. Nothing pinned that, so dropping the guard would have printed
+// `(a symlink to "")` after every plain delete, the false symlink claim this
+// epic removes. A file and a directory both print exactly "Deleted <path>".
+func TestDeleteFileOfANonLinkSaysNothingAboutSymlinksInText(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "plain.txt")
+	mustWrite(t, f, "bytes")
+	d := filepath.Join(dir, "plaindir")
+	if err := os.Mkdir(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{f, d} {
+		stdout, _, code := runCLI(t, "--format", "text", "delete-file", "--path", path, "--confirm")
+		if code != -1 {
+			t.Fatalf("exit = %d: %q", code, stdout)
+		}
+		if got := strings.TrimSpace(stdout); got != "Deleted "+path {
+			t.Errorf("text = %q, want exactly %q", got, "Deleted "+path)
+		}
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("%s is still there (lstat err = %v)", path, err)
+		}
+	}
+}
+
+// Epic 32 T4 review finding 2: a loop's target is neither known to exist nor
+// known to be missing, so the text names the link and its text and claims
+// neither "target untouched" nor "dangling". The core test pins the fields;
+// this pins what the text says about them.
+func TestDeleteFileOfALoopingLinkClaimsNeitherInText(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a")
+	mustSymlink(t, "b", a)
+	mustSymlink(t, "a", filepath.Join(dir, "b"))
+
+	stdout, _, code := runCLI(t, "--format", "text", "delete-file", "--path", a, "--confirm")
+	if code != -1 {
+		t.Fatalf("exit = %d: %q", code, stdout)
+	}
+	body := strings.ReplaceAll(stdout, a, "<link>")
+	if !strings.Contains(body, `a symlink to "b"`) {
+		t.Errorf("text does not name the link and its text %q:\n%s", "b", stdout)
+	}
+	for _, claim := range []string{"target untouched", "dangling"} {
+		if strings.Contains(body, claim) {
+			t.Errorf("text claims %q for a loop:\n%s", claim, stdout)
+		}
+	}
+	assertLinkGone(t, a)
+}
+
 // Epic 32 T4: batch-file-operations routes delete entries to the same
 // DeleteFile, and each entry carries its result, so a batch delete of a link
 // says what delete-file says. All three kinds of link run in one batch so a
