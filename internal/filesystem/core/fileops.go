@@ -277,6 +277,9 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 	if err := CheckNotIntoItself(srcPath, dstPath); err != nil {
 		return nil, err
 	}
+	if err := CheckNotSameFile(srcPath, dstPath, "moved", false); err != nil {
+		return nil, err
+	}
 
 	// Create destination directory if needed
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {

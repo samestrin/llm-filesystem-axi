@@ -51,3 +51,29 @@ func TestMoveFileMissingSourceOntoItselfSaysMissing(t *testing.T) {
 		t.Errorf("got %v, want source does not exist", err)
 	}
 }
+
+// Renaming a.txt to A.txt changes only its case. On a case-insensitive
+// filesystem (macOS by default) the two names stat as the same file, yet it is
+// one entry being renamed, not a second name for it, so it must still move.
+// On a case-sensitive filesystem this is an ordinary rename.
+func TestMoveFileCaseOnlyRenameStillMoves(t *testing.T) {
+	d := t.TempDir()
+	src, dst := filepath.Join(d, "f.txt"), filepath.Join(d, "F.txt")
+	if err := os.WriteFile(src, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MoveFile(MoveFileOptions{Source: src, Destination: dst}); err != nil {
+		t.Fatalf("case-only rename refused: %v", err)
+	}
+	entries, err := os.ReadDir(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "F.txt" {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("directory holds %v, want only F.txt", names)
+	}
+}

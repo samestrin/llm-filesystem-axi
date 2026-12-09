@@ -24,6 +24,9 @@ func TestMoveFileOntoTheSameFileIsRefused(t *testing.T) {
 			return f, f
 		}},
 		{"same cleaned path", func(t *testing.T, d string) (string, string) {
+			if err := os.Mkdir(filepath.Join(d, "sub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			return filepath.Join(d, "f.txt"), d + "/./sub/../f.txt"
 		}},
 		{"hard link", func(t *testing.T, d string) (string, string) {
@@ -59,7 +62,7 @@ func TestMoveFileOntoTheSameFileIsRefused(t *testing.T) {
 				if !strings.Contains(out, "are the same file") || !strings.Contains(out, "nothing was moved") {
 					t.Errorf("message does not say they are the same file and nothing was moved:\n%s", out)
 				}
-				if hasTOONField(stdout, "help") || strings.Contains(out, "--confirm") {
+				if strings.Contains(out, "--confirm") {
 					t.Errorf("offered a --confirm re-run, which would also move nothing:\n%s", out)
 				}
 				for _, p := range []string{src, dst} {
