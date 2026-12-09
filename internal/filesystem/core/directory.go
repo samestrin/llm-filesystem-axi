@@ -62,6 +62,22 @@ func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
 	if opts.Path == "" {
 		return nil, usageErrorf("path is required")
 	}
+	// Pagination applies only when both --page and --page-size are above 0.
+	// A negative value, or one of the pair without the other, listed every
+	// entry while echoing the value as honoured (epic 34 T2). Both unset or
+	// both 0 is the unpaginated listing and stays.
+	if err := refuseNegative("--page", int64(opts.Page)); err != nil {
+		return nil, err
+	}
+	if err := refuseNegative("--page-size", int64(opts.PageSize)); err != nil {
+		return nil, err
+	}
+	if opts.Page > 0 && opts.PageSize == 0 {
+		return nil, usageErrorf("--page %d needs --page-size; give both above 0 to paginate, or neither", opts.Page)
+	}
+	if opts.PageSize > 0 && opts.Page == 0 {
+		return nil, usageErrorf("--page-size %d needs --page; give both above 0 to paginate, or neither", opts.PageSize)
+	}
 
 	// Normalize and validate path
 	normalizedPath, err := NormalizePath(opts.Path)
@@ -257,6 +273,11 @@ type GetDirectoryTreeResult struct {
 func GetDirectoryTree(opts GetDirectoryTreeOptions) (*GetDirectoryTreeResult, error) {
 	if opts.Path == "" {
 		return nil, usageErrorf("path is required")
+	}
+	// A negative depth returned the root alone, as if the tree were empty
+	// (epic 34 T2). 0 keeps its meaning, the default depth.
+	if err := refuseNegative("--depth", int64(opts.MaxDepth)); err != nil {
+		return nil, err
 	}
 
 	// Normalize and validate path

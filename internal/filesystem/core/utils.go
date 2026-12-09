@@ -178,6 +178,16 @@ func usageErrorf(format string, a ...any) error {
 	return &UsageError{msg: fmt.Sprintf(format, a...)}
 }
 
+// refuseNegative refuses a negative value for a numeric flag that documents
+// no meaning for one, naming the flag and the value. Without it the value was
+// read as unset and the result reported it as honoured (epic 34).
+func refuseNegative(flag string, v int64) error {
+	if v < 0 {
+		return usageErrorf("%s %d is negative; give 0 or more", flag, v)
+	}
+	return nil
+}
+
 // CheckNotIntoItself refuses a copy, move or sync of a directory whose
 // destination is the directory itself or inside it. The copy recursed into
 // what it had just written until the path was too long, leaving hundreds of

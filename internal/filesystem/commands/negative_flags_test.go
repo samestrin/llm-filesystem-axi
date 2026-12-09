@@ -122,3 +122,25 @@ func TestListDirectoryFullPageStillPaginates(t *testing.T) {
 		t.Errorf("no page or total_pages in a paginated listing:\n%s", stdout)
 	}
 }
+
+// Epic 34 T2: the help example for list-directory passed --page-size 20
+// alone, which listed every entry while echoing page_size: 20 and is now
+// refused. Every shipped list-directory example gives the pair whole or not
+// at all, so the help never shows a call that exits 2.
+func TestListDirectoryExamplesGiveTheWholePagePair(t *testing.T) {
+	examples := commandExamples["list-directory"]
+	if len(examples) == 0 {
+		t.Fatal("no list-directory examples; this test would pass vacuously")
+	}
+	for _, ex := range examples {
+		fields := strings.Fields(ex)
+		var page, size bool
+		for _, f := range fields {
+			page = page || f == "--page"
+			size = size || f == "--page-size"
+		}
+		if page != size {
+			t.Errorf("example gives half the page pair: %s", ex)
+		}
+	}
+}
