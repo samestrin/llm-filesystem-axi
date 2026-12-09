@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Writes, copies, moves and deletes say when the path was a symlink.** `write-file`, `write-multiple-files` and `large-write-file` report `symlink: true` and `target_written` — the resolved file the bytes landed in, including a dangling link's created target — while still writing through the link. `copy-file` copies the target's content and reports `source_symlink` and `followed`, and a dangling source's error now names the dead target. `move-file` moves the link itself, reports `symlink` and the link's text as `target`, and warns `relative_target_may_break` when a relative link changes directory. `delete-file` and `batch-file-operations` delete entries remove only the link and report `symlink`, `target`, and whether the target survived (`target_untouched`) or was already gone (`dangling`). No command changed what it does to a link — only what it says about it.
 - **`docs/demo/render.sh` renders the demo GIF, and refuses to render without JetBrains Mono.** VHS falls back to a serif font with no error when the font is missing, which is how a demo GIF shipped with the wrong font. The script checks `vhs`, `ttyd`, `ffmpeg` and the font before building the binary the tape runs and rendering from the repository root; the release checklist and the demo README now say to run it instead of `vhs` directly.
 
 ### Changed
