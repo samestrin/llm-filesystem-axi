@@ -61,15 +61,17 @@ func CopyFile(opts CopyFileOptions) (*FileOpResult, error) {
 		return nil, err
 	}
 
-	// Check source exists. A dangling link stays refused, but the error names
-	// the dead target as well as the link: "stat <link>" alone sends the
-	// caller looking for a link that is in fact there.
+	// Check source exists. A link that does not resolve stays refused, but the
+	// error names the dead target as well as the link: "stat <link>" alone
+	// sends the caller looking for a link that is in fact there. Every stat
+	// failure counts, not only ENOENT: a target under a regular file fails
+	// with ENOTDIR and a loop with ELOOP.
 	srcInfo, err := os.Stat(srcPath)
 	linkTarget, linkErr := os.Readlink(srcPath)
 	isLink := linkErr == nil
 	if err != nil {
-		if isLink && errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("source does not exist: %s is a symlink to %q, which does not exist: %w", srcPath, linkTarget, err)
+		if isLink {
+			return nil, fmt.Errorf("source does not exist: %s is a symlink to %q, which does not resolve (dead target %s): %w", srcPath, linkTarget, lastLinkTarget(srcPath), err)
 		}
 		return nil, fmt.Errorf("source does not exist: %w", err)
 	}
@@ -119,6 +121,23 @@ func CopyFile(opts CopyFileOptions) (*FileOpResult, error) {
 		SourceSymlink: isLink,
 		Followed:      followed,
 	}, nil
+}
+
+// lastLinkTarget follows a chain of links from path and returns the first
+// path that is not itself a link: for A -> B -> missing it is missing, not B,
+// which is there. A loop stops after a fixed number of hops at a link.
+func lastLinkTarget(path string) string {
+	for i := 0; i < 40; i++ {
+		target, err := os.Readlink(path)
+		if err != nil {
+			return path
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		path = target
+	}
+	return path
 }
 
 // copyFile copies src over dst atomically.
