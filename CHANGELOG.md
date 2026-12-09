@@ -23,6 +23,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`copy-file` and `move-file` refuse a destination that is the source file itself.** `rename(2)` onto the same file succeeds and does nothing, so a move used to report a success that had moved nothing. Both commands now exit `2` before any write with `source … and destination … are the same file; nothing was moved` (or `nothing was copied`), covering the same path, a cleaned version of it, and another name for the file such as a hard link — and for `copy-file`, a symlink source and its target. The refusal carries no `--confirm` hint because no flag makes the request mean anything, and a case-only rename of the source's own name still moves.
 - **Reads and copies no longer hang on a FIFO, socket or device.** `read-file`, `read-multiple-files`, `extract-lines` and `copy-file` open through a guarded non-blocking open and refuse a non-regular file with `not a regular file`; a tree copy — `copy-file`, or the `move-file` copy fallback — preflights the source and refuses before any write. `sync-directories` and `compress-files` skip a non-regular entry, report it under `skipped`, and exit `0` when it is the only omission. `list-directory` lists a non-regular entry without opening it and reports it neither readable nor writable, since neither was checked. `write-file` still blocks on a FIFO.
 - **A permission-denied failure names the path, not the flags.** When a
   command fails because a path could not be opened for lack of permission —

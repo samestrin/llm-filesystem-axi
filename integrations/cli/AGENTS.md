@@ -74,6 +74,8 @@ Search totals are exact: `--max-results` caps the list, not the count. Use `--ma
 | `delete-file` | Delete — requires `--confirm` |
 | `batch-file-operations` | Several copy/move/delete in one call |
 
+`move-file` and `copy-file` refuse a destination that is the source file itself — the same path, or another name for the file such as a hard link — with exit `2` and `source … and destination … are the same file; nothing was moved`/`copied` before anything is written, rather than reporting the successful no-op `rename(2)` would; no `--confirm` makes the request mean anything, and a case-only rename still moves.
+
 **Disk and archives**
 
 | Command | Use it for |
