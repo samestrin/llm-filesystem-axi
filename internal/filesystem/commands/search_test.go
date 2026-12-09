@@ -127,27 +127,26 @@ func TestSearchCodeHelpNamesTheFlagThatActuallyReturnsContext(t *testing.T) {
 	}
 }
 
-// Cobra accepts a negative --context and core treats it as no context (its
-// gate is contextLines > 0), so the output must match a zero-context search:
-// no context field, and the hint naming --context as the way to get it. The
-// projection and hint gates used different predicates (contextLines > 0 vs
-// contextLines == 0), so --context -1 fell between them and produced output
-// with neither context lines nor the line saying how to get them.
-func TestSearchCodeNegativeContextBehavesAsNoContext(t *testing.T) {
+// The projection and hint gates once used different predicates (contextLines
+// > 0 vs contextLines == 0), so --context -1 fell between them and produced
+// output with neither context lines nor the line saying how to get them. This
+// test then pinned --context -1 as a zero-context search. Epic 34 T1 refuses
+// it instead: a negative context documents no meaning, and a success that
+// ignored it was a request reported as honoured. The refusal names the flag
+// and the value, and carries no match and no half-formed context.
+func TestSearchCodeNegativeContextIsRefused(t *testing.T) {
 	dir := searchFixture(t)
 
-	out, _, code := runCLI(t, "search-code", "--path", dir, "--pattern", "NEEDLE", "--context", "-1")
-	if code != int(goaxi.ExitOK) && code != -1 {
-		t.Fatalf("exit = %d", code)
+	stdout, stderr, code := runCLI(t, "search-code", "--path", dir, "--pattern", "NEEDLE", "--context", "-1")
+	out := stdout + stderr
+	if code != int(goaxi.ExitUsage) {
+		t.Fatalf("exit = %d, want %d\n%s", code, goaxi.ExitUsage, out)
 	}
-	if hasNestedTOONField(out, "context") {
-		t.Errorf("--context -1 emitted a context field core never populated:\n%s", out)
+	if !strings.Contains(out, "--context -1") {
+		t.Errorf("refusal does not name --context -1:\n%s", out)
 	}
-	if strings.Contains(out, "line above alpha") {
-		t.Errorf("--context -1 returned surrounding lines:\n%s", out)
-	}
-	if !strings.Contains(out, "add --context") {
-		t.Errorf("--context -1 suppresses the hint that names --context, leaving no way to learn how to get context:\n%s", out)
+	if hasNestedTOONField(out, "context") || strings.Contains(out, "line above alpha") || strings.Contains(out, "NEEDLE is here") {
+		t.Errorf("--context -1 returned matches or context despite refusing:\n%s", out)
 	}
 }
 

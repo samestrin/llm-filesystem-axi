@@ -85,6 +85,18 @@ func ReadFile(opts ReadFileOptions) (*ReadFileResult, error) {
 	if opts.Path == "" {
 		return nil, usageErrorf("path is required")
 	}
+	// A negative window documents no meaning, and was read as unset: line 1,
+	// the whole file, or the whole file marked truncated, with nothing said
+	// (epic 34 T1). 0 keeps its meaning, unset.
+	if err := refuseNegative("--start-offset", int64(opts.StartOffset)); err != nil {
+		return nil, err
+	}
+	if err := refuseNegative("--line-start", int64(opts.LineStart)); err != nil {
+		return nil, err
+	}
+	if err := refuseNegative("--line-count", int64(opts.LineCount)); err != nil {
+		return nil, err
+	}
 
 	// Resolve symlinks and normalize path
 	path := opts.Path
@@ -643,6 +655,25 @@ type ExtractLinesResult struct {
 func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 	if opts.Path == "" {
 		return nil, usageErrorf("path is required")
+	}
+	// A negative line number or context was read as unset: --lines -1,2
+	// returned line 2 alone, --start -1 --end 2 exited 0 with nothing, and
+	// --context -1 a bare match marker (epic 34 T1). Refused before the
+	// pairing checks below, so --end -2 is named as negative rather than as
+	// missing.
+	for _, n := range opts.LineNumbers {
+		if err := refuseNegative("--lines", int64(n)); err != nil {
+			return nil, err
+		}
+	}
+	if err := refuseNegative("--start", int64(opts.StartLine)); err != nil {
+		return nil, err
+	}
+	if err := refuseNegative("--end", int64(opts.EndLine)); err != nil {
+		return nil, err
+	}
+	if err := refuseNegative("--context", int64(opts.ContextLines)); err != nil {
+		return nil, err
 	}
 	// Both used to fall through to an empty result that printed exactly like a
 	// range past the end. Neither is a question about the file, so neither is
