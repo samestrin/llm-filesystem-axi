@@ -24,6 +24,20 @@ func TestListDirectoryListsAFIFOWithoutOpeningIt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ok.txt"), []byte("ok"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Record every path the read probe opens, so the test can tell "never
+	// opened" from "opened and refused": openRegularFile refuses a FIFO
+	// either way, and only the recording shows the early return held.
+	var opened []string
+	orig := openRegularFile
+	openRegularFile = func(path string) (*os.File, error) {
+		opened = append(opened, path)
+		return orig(path)
+	}
+	t.Cleanup(func() { openRegularFile = orig })
 
 	type outcome struct {
 		res *ListDirectoryResult
@@ -62,6 +76,16 @@ func TestListDirectoryListsAFIFOWithoutOpeningIt(t *testing.T) {
 	}
 	if ok := byName["ok.txt"]; !ok.IsReadable || !ok.IsWritable {
 		t.Errorf("ok.txt: is_readable=%v is_writable=%v, want both true: a regular file is still probed", ok.IsReadable, ok.IsWritable)
+	}
+	// The directory probe opens non-blocking and re-checks the descriptor;
+	// a broken re-check would report every directory unreadable.
+	if sub := byName["sub"]; !sub.IsReadable || !sub.IsWritable {
+		t.Errorf("sub: is_readable=%v is_writable=%v, want both true: a directory is still probed", sub.IsReadable, sub.IsWritable)
+	}
+	for _, p := range opened {
+		if p == fifo || p == filepath.Join(dir, "link") {
+			t.Errorf("the read probe opened %s: a non-regular entry must never be opened", p)
+		}
 	}
 	if res.Skipped != nil && res.Skipped.Count != 0 {
 		t.Errorf("skipped = %+v, want nothing skipped: every entry was described", res.Skipped)
