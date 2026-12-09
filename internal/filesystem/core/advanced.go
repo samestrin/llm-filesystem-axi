@@ -116,6 +116,15 @@ func FindLargeFiles(opts FindLargeFilesOptions) (*FindLargeFilesResult, error) {
 	if opts.Path == "" {
 		return nil, usageErrorf("path is required")
 	}
+	// A negative threshold or limit documents no meaning, and was read as
+	// unset while the result echoed it as honoured (epic 34 T2). 0 keeps its
+	// meaning: no threshold, and the default limit.
+	if err := refuseNegative("--min-size", opts.MinSize); err != nil {
+		return nil, err
+	}
+	if err := refuseNegative("--limit", int64(opts.Limit)); err != nil {
+		return nil, err
+	}
 
 	normalizedPath, err := NormalizePath(opts.Path)
 	if err != nil {

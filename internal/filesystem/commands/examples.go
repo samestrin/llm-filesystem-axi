@@ -76,7 +76,7 @@ var commandExamples = map[string][]string{
 	},
 	"list-directory": {
 		"llm-filesystem list-directory --path .",
-		"llm-filesystem list-directory --path src --sort-by size --reverse --page-size 20",
+		"llm-filesystem list-directory --path src --sort-by size --reverse --page 1 --page-size 20",
 		`llm-filesystem list-directory --path . --pattern "*.go" --show-hidden`,
 	},
 	"get-directory-tree": {
