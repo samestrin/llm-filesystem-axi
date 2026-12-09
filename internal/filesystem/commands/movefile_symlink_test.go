@@ -229,3 +229,26 @@ func TestMoveFileOfADanglingLinkIsStillRefused(t *testing.T) {
 		t.Errorf("source link = %q (err %v), want it left in place", got, err)
 	}
 }
+
+// Epic 32 T3 review: a link renamed in its own directory takes the plain
+// symlink branch of the text output, not the may-break one. That branch must
+// name the link and its target and must not warn that the target may break.
+func TestMoveFileOfALinkInTheSameDirectoryNamesItInText(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "real.txt"), "x")
+	link := filepath.Join(dir, "link.txt")
+	mustSymlink(t, "real.txt", link)
+	dst := filepath.Join(dir, "renamed.txt")
+
+	text, _, code := runCLI(t, "--format", "text", "move-file", "--source", link, "--dest", dst)
+	if code != -1 {
+		t.Fatalf("text exit = %d: %s", code, text)
+	}
+	if !strings.Contains(text, "symlink to real.txt") {
+		t.Errorf("text = %q, want it to say the source was a symlink to real.txt", text)
+	}
+	if strings.Contains(text, "may break") {
+		t.Errorf("text = %q, want no may-break warning for a same-directory move", text)
+	}
+	assertMovedLink(t, link, dst, "real.txt")
+}
