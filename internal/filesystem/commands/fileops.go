@@ -130,6 +130,12 @@ func moveFileCmd() *cobra.Command {
 				return
 			}
 			OutputResult(result, func() string {
+				if result.RelativeTargetMayBreak {
+					return fmt.Sprintf("Moved %s to %s (the source is a symlink to %s; the link text is relative and now resolves from a different directory, so it may break)", result.Source, result.Destination, result.Target)
+				}
+				if result.Symlink {
+					return fmt.Sprintf("Moved %s to %s (the source is a symlink to %s; the link was moved, not its target)", result.Source, result.Destination, result.Target)
+				}
 				return fmt.Sprintf("Moved %s to %s", result.Source, result.Destination)
 			})
 		},

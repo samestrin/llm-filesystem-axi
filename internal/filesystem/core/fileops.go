@@ -25,6 +25,13 @@ type FileOpResult struct {
 	// the link's target was copied, not the link, and Followed names it.
 	SourceSymlink bool   `json:"source_symlink,omitempty"`
 	Followed      string `json:"followed,omitempty"`
+	// Symlink and Target are set by a move whose source is a link: the link
+	// itself was moved, and Target is its text, unchanged. A relative text
+	// moved to another directory resolves against the new one, which
+	// RelativeTargetMayBreak warns of.
+	Symlink                bool   `json:"symlink,omitempty"`
+	Target                 string `json:"target,omitempty"`
+	RelativeTargetMayBreak bool   `json:"relative_target_may_break,omitempty"`
 }
 
 // CopyFileOptions contains input parameters for CopyFile
@@ -265,6 +272,8 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("source does not exist: %w", err)
 	}
+	linkTarget, linkErr := os.Readlink(srcPath)
+	isLink := linkErr == nil
 	if err := CheckNotIntoItself(srcPath, dstPath); err != nil {
 		return nil, err
 	}
@@ -276,8 +285,14 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 
 	// Try rename first (works across same filesystem)
 	if err := renamePath(srcPath, dstPath); err != nil {
-		// Fallback to copy + delete (cross-filesystem)
-		if srcInfo.IsDir() {
+		// Fallback to copy + delete (cross-filesystem). A link is recreated,
+		// not copied through: copying would leave its target's content at the
+		// destination where a rename leaves the link.
+		if isLink {
+			if err := moveLink(srcPath, dstPath, linkTarget); err != nil {
+				return nil, fmt.Errorf("failed to move symlink: %w", err)
+			}
+		} else if srcInfo.IsDir() {
 			if err := checkTreeRegular(srcPath); err != nil {
 				return nil, err
 			}
@@ -299,7 +314,35 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 		Success:     true,
 		Operation:   "move",
 		Message:     "Move completed successfully",
+		Symlink:     isLink,
+		Target:      linkTarget,
+		RelativeTargetMayBreak: isLink && !filepath.IsAbs(linkTarget) &&
+			filepath.Dir(srcPath) != filepath.Dir(dstPath),
 	}, nil
+}
+
+// moveLink recreates the link src, whose text is target, at dst and removes
+// src. The new link is made under a temp name beside dst and renamed over it,
+// so a confirmed move replaces an existing destination as copyFile does.
+func moveLink(src, dst, target string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".llmfs-link-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	tmp.Close()
+	os.Remove(tmpName)
+	if err := os.Symlink(target, tmpName); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := os.Remove(src); err != nil {
+		return fmt.Errorf("linked %s but could not remove the source link: %w", dst, err)
+	}
+	return nil
 }
 
 // DeleteFileOptions contains input parameters for DeleteFile
