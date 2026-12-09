@@ -32,6 +32,12 @@ type FileOpResult struct {
 	Symlink                bool   `json:"symlink,omitempty"`
 	Target                 string `json:"target,omitempty"`
 	RelativeTargetMayBreak bool   `json:"relative_target_may_break,omitempty"`
+	// A delete of a link sets Symlink and Target too: the link was removed,
+	// and TargetUntouched says what it pointed at is still there, or Dangling
+	// that nothing was. A target that cannot be checked for another reason (a
+	// loop, a permission) sets neither.
+	TargetUntouched bool `json:"target_untouched,omitempty"`
+	Dangling        bool `json:"dangling,omitempty"`
 }
 
 // CopyFileOptions contains input parameters for CopyFile
@@ -397,6 +403,21 @@ func DeleteFile(opts DeleteFileOptions) (*FileOpResult, error) {
 		return nil, fmt.Errorf("cannot stat path: %w", err)
 	}
 
+	// A link is removed by the os.Remove below, never followed. Its target is
+	// checked first, while the link still names it. Only ErrNotExist makes it
+	// dangling, as in GetFileInfo.
+	var linkTarget string
+	var targetUntouched, dangling bool
+	isLink := info.Mode()&os.ModeSymlink != 0
+	if isLink {
+		if linkTarget, err = os.Readlink(normalizedPath); err != nil {
+			return nil, fmt.Errorf("cannot read symlink: %w", err)
+		}
+		_, statErr := os.Stat(normalizedPath)
+		targetUntouched = statErr == nil
+		dangling = errors.Is(statErr, fs.ErrNotExist)
+	}
+
 	yes := true
 	if info.IsDir() {
 		if opts.Recursive {
@@ -415,12 +436,16 @@ func DeleteFile(opts DeleteFileOptions) (*FileOpResult, error) {
 	}
 
 	return &FileOpResult{
-		Path:      normalizedPath,
-		Success:   true,
-		Operation: "delete",
-		Message:   "Delete completed successfully",
-		Deleted:   &yes,
-		Existed:   &yes,
+		Path:            normalizedPath,
+		Success:         true,
+		Operation:       "delete",
+		Message:         "Delete completed successfully",
+		Deleted:         &yes,
+		Existed:         &yes,
+		Symlink:         isLink,
+		Target:          linkTarget,
+		TargetUntouched: targetUntouched,
+		Dangling:        dangling,
 	}, nil
 }
 

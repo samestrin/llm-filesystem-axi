@@ -187,7 +187,7 @@ func deleteFileCmd() *cobra.Command {
 				if result.Deleted != nil && !*result.Deleted {
 					return fmt.Sprintf("Nothing to delete: %s does not exist", result.Path)
 				}
-				return fmt.Sprintf("Deleted %s", result.Path)
+				return fmt.Sprintf("Deleted %s%s", result.Path, deletedLinkNote(*result))
 			})
 		},
 	}
@@ -199,6 +199,21 @@ func deleteFileCmd() *cobra.Command {
 	cmd.MarkFlagRequired("confirm")
 
 	return cmd
+}
+
+// deletedLinkNote says, for a delete that removed a link, that it was one,
+// its text, and whether what it pointed at is still there or never was.
+func deletedLinkNote(r core.FileOpResult) string {
+	switch {
+	case !r.Symlink:
+		return ""
+	case r.TargetUntouched:
+		return fmt.Sprintf(" (a symlink to %q; target untouched)", r.Target)
+	case r.Dangling:
+		return fmt.Sprintf(" (a dangling symlink to %q)", r.Target)
+	default:
+		return fmt.Sprintf(" (a symlink to %q)", r.Target)
+	}
 }
 
 const operationsExample = `[{"operation":"copy","source":"a","destination":"b"}]`
@@ -315,8 +330,14 @@ func batchFileOperationsCmd() *cobra.Command {
 				}
 				return failedEntrySteps("operations", "operation", "operations", nums, details)
 			}, func() string {
-				return fmt.Sprintf("Batch complete: %d success, %d failed",
+				text := fmt.Sprintf("Batch complete: %d success, %d failed",
 					result.Success, result.Failed)
+				for i, op := range result.Operations {
+					if op.Success && op.Symlink && op.Operation == "delete" {
+						text += fmt.Sprintf("\noperation %d: deleted %s%s", i+1, op.Path, deletedLinkNote(op))
+					}
+				}
+				return text
 			})
 
 			// As in write-multiple-files: the result names the failed
