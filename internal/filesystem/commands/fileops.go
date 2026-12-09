@@ -78,6 +78,12 @@ func copyFileCmd() *cobra.Command {
 		Short: "Copy a file or directory",
 		Long:  "Copies a file or directory to a new location. Replacing an existing destination requires --confirm.",
 		Run: func(cmd *cobra.Command, args []string) {
+			// Before the overwrite gate, as move-file: the same file "exists"
+			// at the destination, and a --confirm re-run would copy nothing.
+			if err := core.CheckNotSameFile(source, destination, "copied", true); err != nil {
+				OutputError(err)
+				return
+			}
 			if refuseUnconfirmedOverwrite("copy-file", source, destination, confirm) {
 				return
 			}

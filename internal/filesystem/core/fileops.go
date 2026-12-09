@@ -97,6 +97,9 @@ func CopyFile(opts CopyFileOptions) (*FileOpResult, error) {
 	if err := CheckNotIntoItself(srcPath, dstPath); err != nil {
 		return nil, err
 	}
+	if err := CheckNotSameFile(srcPath, dstPath, "copied", true); err != nil {
+		return nil, err
+	}
 
 	if srcInfo.IsDir() {
 		if err := checkTreeLinks(srcPath, opts.AllowedDirs); err != nil {
