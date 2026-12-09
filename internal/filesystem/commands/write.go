@@ -42,6 +42,9 @@ func writeFileCmd() *cobra.Command {
 					action = "Created"
 				}
 				msg := fmt.Sprintf("%s %s (%d bytes)", action, result.Path, result.Size)
+				if result.Symlink {
+					msg += "\nSymlink: " + result.TargetWritten
+				}
 				// Text has no structured message field, so include every
 				// non-default message: an unlocked append must not look
 				// serialized.
@@ -91,6 +94,9 @@ func largeWriteFileCmd() *cobra.Command {
 					action = "Created"
 				}
 				msg := fmt.Sprintf("%s %s (%d bytes)", action, result.Path, result.Size)
+				if result.Symlink {
+					msg += "\nSymlink: " + result.TargetWritten
+				}
 				if result.Backup != "" {
 					msg += fmt.Sprintf("\nBackup: %s", result.Backup)
 				}
@@ -146,7 +152,13 @@ func writeMultipleFilesCmd() *cobra.Command {
 				}
 				return failedEntrySteps("files", "entry", "entries", result.FailedEntries, details)
 			}, func() string {
-				return fmt.Sprintf("Wrote %d files, %d failed", result.Success, result.Failed)
+				msg := fmt.Sprintf("Wrote %d files, %d failed", result.Success, result.Failed)
+				for _, file := range result.Files {
+					if file.Symlink {
+						msg += fmt.Sprintf("\nFile: %s\nSymlink: %s", file.Path, file.TargetWritten)
+					}
+				}
+				return msg
 			})
 
 			// The result first, so the caller learns which entries failed,
