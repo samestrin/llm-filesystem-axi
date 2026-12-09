@@ -239,7 +239,9 @@ func CheckNotSameFile(source, destination, verb string, followSource bool) error
 		if err != nil || !os.SameFile(srcInfo, dstInfo) {
 			return nil
 		}
-		if isCaseOnlyRename(src, dst) && !isDirEntry(dst) {
+		// Only a move has a case-only rename to spare: a copy to the respelled
+		// name on a case-insensitive filesystem lands on the source itself.
+		if !followSource && isCaseOnlyRename(src, dst) && !isDirEntry(dst) {
 			return nil
 		}
 	}
