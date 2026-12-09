@@ -102,8 +102,12 @@ func assertSymlinkWriteResult(t *testing.T, result *WriteFileResult, target stri
 	if !result.Symlink {
 		t.Error("Symlink = false, want true")
 	}
-	if result.TargetWritten != target {
-		t.Errorf("TargetWritten = %q, want %q", result.TargetWritten, target)
+	resolvedTarget, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		t.Fatalf("resolve written target: %v", err)
+	}
+	if result.TargetWritten != resolvedTarget {
+		t.Errorf("TargetWritten = %q, want %q", result.TargetWritten, resolvedTarget)
 	}
 }
 
