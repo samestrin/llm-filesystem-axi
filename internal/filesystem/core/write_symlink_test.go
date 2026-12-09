@@ -97,6 +97,32 @@ func TestWritesThroughDanglingSymlinkNameTheCreatedTarget(t *testing.T) {
 	}
 }
 
+// Ordinary files must not acquire symlink metadata. Removing the non-symlink
+// guard otherwise makes every existing file report itself as a resolved link,
+// a false success detail that the link-only tests cannot catch.
+func TestOrdinaryWritesDoNotNameASymlinkTarget(t *testing.T) {
+	for _, tc := range symlinkWriteCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			target := filepath.Join(t.TempDir(), "ordinary.txt")
+			if err := os.WriteFile(target, []byte("old"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := tc.write(t, target, "new content")
+			if err != nil {
+				t.Fatalf("write ordinary file: %v", err)
+			}
+			assertContent(t, target, "new content")
+			if result.Symlink {
+				t.Error("Symlink = true for an ordinary file, want false")
+			}
+			if result.TargetWritten != "" {
+				t.Errorf("TargetWritten = %q for an ordinary file, want empty", result.TargetWritten)
+			}
+		})
+	}
+}
+
 func assertSymlinkWriteResult(t *testing.T, result *WriteFileResult, target string) {
 	t.Helper()
 	if !result.Symlink {
