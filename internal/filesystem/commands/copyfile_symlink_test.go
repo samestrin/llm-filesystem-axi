@@ -179,3 +179,54 @@ func TestCopyFileFromADanglingLinkNamesTheDeadTarget(t *testing.T) {
 		t.Errorf("destination exists after a refused copy (lstat err = %v)", err)
 	}
 }
+
+// assertDeadLinkRefusal checks a refused copy of an unresolvable link: exit 1,
+// every name in want appears in the message, and nothing was created.
+func assertDeadLinkRefusal(t *testing.T, link, dst string, want ...string) {
+	t.Helper()
+	stdout, _, code := runCLI(t, "--format", "json", "copy-file", "--source", link, "--dest", dst)
+	if code != 1 {
+		t.Errorf("exit = %d, want 1: %s", code, stdout)
+	}
+	for _, w := range append([]string{link}, want...) {
+		if !strings.Contains(stdout, w) {
+			t.Errorf("body = %s, want %q named", stdout, w)
+		}
+	}
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Errorf("destination exists after a refused copy (lstat err = %v)", err)
+	}
+}
+
+// Epic 32 T2 review: a link whose target sits under a regular file fails stat
+// with ENOTDIR, not ENOENT, and fell through to "stat <link>: not a
+// directory", naming neither the link as a link nor its dead target.
+func TestCopyFileFromALinkUnderAFileNamesTheDeadTarget(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "a"), "file, not a directory")
+	link := filepath.Join(dir, "e")
+	mustSymlink(t, "a/child", link)
+
+	assertDeadLinkRefusal(t, link, filepath.Join(dir, "copy.txt"), "a/child", "symlink")
+}
+
+// Epic 32 T2 review: in a chain A -> B -> missing the message said B "does
+// not exist", though B is a link that is there. The target that is actually
+// missing is named.
+func TestCopyFileFromADanglingChainNamesTheFinalDeadTarget(t *testing.T) {
+	dir := t.TempDir()
+	mustSymlink(t, "missing.txt", filepath.Join(dir, "b"))
+	link := filepath.Join(dir, "a")
+	mustSymlink(t, "b", link)
+
+	assertDeadLinkRefusal(t, link, filepath.Join(dir, "copy.txt"), filepath.Join(dir, "missing.txt"))
+}
+
+// Epic 32 T2 review: a link loop is refused and still names the link as one.
+func TestCopyFileFromALinkLoopIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	mustSymlink(t, "b", filepath.Join(dir, "a"))
+	mustSymlink(t, "a", filepath.Join(dir, "b"))
+
+	assertDeadLinkRefusal(t, filepath.Join(dir, "a"), filepath.Join(dir, "copy.txt"), "symlink")
+}
