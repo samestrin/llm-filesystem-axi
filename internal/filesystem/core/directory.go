@@ -407,32 +407,47 @@ func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, 
 	return node, nil
 }
 
-// checkAccess checks if a file/directory is readable and writable
+// checkAccess checks if a file/directory is readable and writable. A
+// non-regular entry is never opened: os.Open on a FIFO blocks until a writer
+// connects, which hung list-directory (epic 31 F1). Its access is then
+// unchecked, so it reports neither readable nor writable.
 func checkAccess(path string) (readable bool, writable bool) {
-	// Check read access by attempting to open for reading
-	file, err := os.Open(path)
-	if err == nil {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false, false
+	}
+
+	if info.IsDir() {
+		// Non-blocking, and checked again, in case the path was swapped for
+		// a FIFO after the stat above.
+		if dir, err := openNonBlocking(path); err == nil {
+			if fi, err := dir.Stat(); err == nil && fi.IsDir() {
+				readable = true
+			}
+			dir.Close()
+		}
+		// For directories, check write permission via mode
+		return readable, info.Mode().Perm()&0200 != 0
+	}
+
+	// Stat followed any link, so info describes what an open would reach.
+	if !info.Mode().IsRegular() {
+		return false, false
+	}
+
+	// openRegularFile cannot block and refuses an entry swapped for a FIFO
+	// after the stat above.
+	if file, err := openRegularFile(path); err == nil {
 		file.Close()
 		readable = true
 	}
 
-	// Check write access by checking if we can open for writing
-	// For directories, check if we can create a temp file
-	info, err := os.Stat(path)
-	if err != nil {
-		return readable, false
-	}
-
-	if info.IsDir() {
-		// For directories, check write permission via mode
-		writable = info.Mode().Perm()&0200 != 0
-	} else {
-		// For files, try opening with write flag (O_WRONLY)
-		file, err := os.OpenFile(path, os.O_WRONLY, 0)
-		if err == nil {
-			file.Close()
+	// For files, try opening with write flag, without blocking either
+	if file, err := openWriteNonBlocking(path); err == nil {
+		if fi, err := file.Stat(); err == nil && fi.Mode().IsRegular() {
 			writable = true
 		}
+		file.Close()
 	}
 
 	return readable, writable
