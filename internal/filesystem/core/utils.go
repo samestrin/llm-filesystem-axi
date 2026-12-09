@@ -204,6 +204,75 @@ func CheckNotIntoItself(source, destination string) error {
 	return nil
 }
 
+// CheckNotSameFile refuses a move or copy whose destination is the source
+// file itself: the same cleaned path, or another name for it such as a hard
+// link. rename(2) onto the same file succeeds and does nothing, so move-file
+// reported "Moved a to a" having moved nothing (epic 33). verb is the past
+// tense the message uses ("moved", "copied").
+//
+// followSource stats the source through a final symlink, as a copy reads it;
+// a move renames the link itself, so it compares the link. The destination is
+// never followed: a symlink there is a distinct entry and is replaced.
+//
+// A directory source is left to CheckNotIntoItself, and a missing source or
+// destination passes, so the caller reports those as it always has. There is
+// no Hint: no flag makes the request mean anything.
+func CheckNotSameFile(source, destination, verb string, followSource bool) error {
+	src, err := NormalizePath(source)
+	if err != nil {
+		return nil
+	}
+	dst, err := NormalizePath(destination)
+	if err != nil {
+		return nil
+	}
+	stat := os.Lstat
+	if followSource {
+		stat = os.Stat
+	}
+	srcInfo, err := stat(src)
+	if err != nil || srcInfo.IsDir() {
+		return nil
+	}
+	if src != dst {
+		dstInfo, err := os.Lstat(dst)
+		if err != nil || !os.SameFile(srcInfo, dstInfo) {
+			return nil
+		}
+		if isCaseOnlyRename(src, dst) && !isDirEntry(dst) {
+			return nil
+		}
+	}
+	return usageErrorf("source %s and destination %s are the same file; nothing was %s", src, dst, verb)
+}
+
+// isCaseOnlyRename reports whether dst is src's own name respelled in case
+// only, in the same directory. On a case-insensitive filesystem 'A.txt' finds
+// 'a.txt' and SameFile agrees, but renaming a.txt to A.txt is a real change of
+// name. Anything else SameFile matches is another name for the file: with a
+// hard link h, 'H' also finds h, and a rename to it would do nothing.
+func isCaseOnlyRename(src, dst string) bool {
+	return src != dst && filepath.Dir(src) == filepath.Dir(dst) &&
+		strings.EqualFold(filepath.Base(src), filepath.Base(dst))
+}
+
+// isDirEntry reports whether path's final name is spelled exactly as an entry
+// of its parent directory. Where both a.txt and A.txt exist as entries they
+// are two names, not one respelled, even if the names differ only in case.
+func isDirEntry(path string) bool {
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return true
+	}
+	name := filepath.Base(path)
+	for _, e := range entries {
+		if e.Name() == name {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckDeletable refuses to delete the filesystem root, HOME, the working
 // directory, or any directory that holds one of them. delete-file --path ~
 // --recursive removed all of HOME and --path . the working directory

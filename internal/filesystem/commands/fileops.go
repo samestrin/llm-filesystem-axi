@@ -117,6 +117,12 @@ func moveFileCmd() *cobra.Command {
 		Short: "Move or rename a file or directory",
 		Long:  "Moves or renames a file or directory. Replacing an existing destination requires --confirm.",
 		Run: func(cmd *cobra.Command, args []string) {
+			// Before the overwrite gate: the same file "exists" at the
+			// destination, and the gate's --confirm re-run would move nothing.
+			if err := core.CheckNotSameFile(source, destination, "moved", false); err != nil {
+				OutputError(err)
+				return
+			}
 			if refuseUnconfirmedOverwrite("move-file", source, destination, confirm) {
 				return
 			}
