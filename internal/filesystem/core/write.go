@@ -22,10 +22,12 @@ type WriteFileOptions struct {
 
 // WriteFileResult represents the result of a write operation
 type WriteFileResult struct {
-	Path    string `json:"path"`
-	Size    int64  `json:"size"`
-	Created bool   `json:"created"`
-	Backup  string `json:"backup,omitempty"`
+	Path          string `json:"path"`
+	Size          int64  `json:"size"`
+	Created       bool   `json:"created"`
+	Backup        string `json:"backup,omitempty"`
+	Symlink       bool   `json:"symlink,omitempty"`
+	TargetWritten string `json:"target_written,omitempty"`
 	// InPlace is set when the write was not atomic; Message says why.
 	InPlace bool   `json:"in_place,omitempty"`
 	Message string `json:"message"`
@@ -47,6 +49,11 @@ func WriteFile(opts WriteFileOptions) (*WriteFileResult, error) {
 	}
 
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
+		return nil, err
+	}
+
+	targetWritten, isSymlink, err := resolveWriteSymlink(normalizedPath)
+	if err != nil {
 		return nil, err
 	}
 
@@ -101,11 +108,33 @@ func WriteFile(opts WriteFileOptions) (*WriteFileResult, error) {
 	}
 
 	return &WriteFileResult{
-		Path:    normalizedPath,
-		Size:    int64(n),
-		Created: created,
-		Message: "File written successfully" + appendLockNote,
+		Path:          normalizedPath,
+		Size:          int64(n),
+		Created:       created,
+		Symlink:       isSymlink,
+		TargetWritten: targetWritten,
+		Message:       "File written successfully" + appendLockNote,
 	}, nil
+}
+
+// resolveWriteSymlink names the file a write through a final symlink changes,
+// including the not-yet-existing target of a dangling link.
+func resolveWriteSymlink(path string) (target string, symlink bool, err error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("failed to inspect path: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return "", false, nil
+	}
+	target, err = ResolvePath(path)
+	if err != nil {
+		return "", true, fmt.Errorf("failed to resolve symlink: %w", err)
+	}
+	return target, true, nil
 }
 
 // refuseHardLinks refuses a write to a file with more than one name when
@@ -231,6 +260,11 @@ func LargeWriteFile(opts LargeWriteFileOptions) (*WriteFileResult, error) {
 		return nil, err
 	}
 
+	targetWritten, isSymlink, err := resolveWriteSymlink(normalizedPath)
+	if err != nil {
+		return nil, err
+	}
+
 	// Create parent directories if needed
 	if opts.CreateDirs {
 		if err := os.MkdirAll(filepath.Dir(normalizedPath), 0755); err != nil {
@@ -284,7 +318,11 @@ func LargeWriteFile(opts LargeWriteFileOptions) (*WriteFileResult, error) {
 		}
 	}
 
-	inPlace, err := writeFileAtomic(normalizedPath, data, mode)
+	writePath := normalizedPath
+	if isSymlink {
+		writePath = targetWritten
+	}
+	inPlace, err := writeFileAtomic(writePath, data, mode)
 	if err != nil {
 		return nil, fmt.Errorf("failed to write file: %w", err)
 	}
@@ -303,11 +341,13 @@ func LargeWriteFile(opts LargeWriteFileOptions) (*WriteFileResult, error) {
 	}
 
 	result := &WriteFileResult{
-		Path:    normalizedPath,
-		Size:    int64(len(opts.Content)),
-		Created: !fileExists,
-		Backup:  backupPath,
-		Message: "File written successfully",
+		Path:          normalizedPath,
+		Size:          int64(len(opts.Content)),
+		Created:       !fileExists,
+		Backup:        backupPath,
+		Symlink:       isSymlink,
+		TargetWritten: targetWritten,
+		Message:       "File written successfully",
 	}
 	if inPlace != "" {
 		result.InPlace = true
