@@ -251,6 +251,11 @@ func SearchCode(opts SearchCodeOptions) (*SearchCodeResult, error) {
 	if opts.Pattern == "" {
 		return nil, usageErrorf("pattern is required")
 	}
+	// A negative context returned matches with no context and no note, as if
+	// unset (epic 34 T1). 0 keeps its meaning, no context.
+	if err := refuseNegative("--context", int64(opts.ContextLines)); err != nil {
+		return nil, err
+	}
 
 	// Normalize and validate path
 	normalizedPath, err := NormalizePath(opts.Path)
