@@ -586,6 +586,17 @@ func ReadMultipleFiles(opts ReadMultipleFilesOptions) (*ReadMultipleFilesResult,
 			budgets[i] = -1
 			continue
 		}
+		// A binary file returns no content, so it costs nothing (epic 35 T3).
+		// Charged its size, it starved the files after it of budget it never
+		// used; past the budget, it was skipped and called truncated, though
+		// re-reading it returns nothing more. Its budget is still bounded, never
+		// 0 (skip) or -1 (unlimited), so a file rewritten as text between this
+		// check and the read cannot be read whole. A failed check is left to the
+		// read pass, which reports why.
+		if binary, berr := isBinaryRegular(p); berr == nil && binary {
+			budgets[i] = max(remaining, 1)
+			continue
+		}
 		if remaining <= 0 {
 			budgets[i] = 0
 			continue
