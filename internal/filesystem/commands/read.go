@@ -96,6 +96,10 @@ func readFileCmd() *cobra.Command {
 					return steps
 				},
 				func() string {
+					// A binary file has no content to print; the note says so.
+					if result.Binary {
+						return result.Note
+					}
 					return result.Content
 				})
 		},
@@ -226,6 +230,9 @@ func extractLinesCmd() *cobra.Command {
 				return
 			}
 			OutputResult(result, func() string {
+				if result.Binary {
+					return result.Note
+				}
 				return result.Content
 			})
 		},

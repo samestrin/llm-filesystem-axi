@@ -1,0 +1,1306 @@
+[
+ {
+  "args": [
+   "--format",
+   "toon",
+   "read-file",
+   "--path",
+   "{DIR}/utf8.txt"
+  ],
+  "stdout": "content: \"héllo wörld — 日本語 🚀\\nsecond line\\n\"\nlines: 2\npath: {DIR}/utf8.txt\nsize: 45\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "read-file",
+   "--path",
+   "{DIR}/utf8.txt"
+  ],
+  "stdout": "{\n  \"content\": \"héllo wörld — 日本語 🚀\\nsecond line\\n\",\n  \"lines\": 2,\n  \"path\": \"{DIR}/utf8.txt\",\n  \"size\": 45\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "read-file",
+   "--path",
+   "{DIR}/utf8.txt"
+  ],
+  "stdout": "héllo wörld — 日本語 🚀\nsecond line\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "read-file",
+   "--path",
+   "{DIR}/utf8.txt"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/utf8.txt\",\n  \"content\": \"héllo wörld — 日本語 🚀\\nsecond line\\n\",\n  \"size\": 45,\n  \"lines\": 2\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "read-file",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "content: \"héllo wörld — 日本語 🚀\\n\"\nlines: 1\npath: {DIR}/utf8.txt\nsize: 33\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "read-file",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "{\n  \"content\": \"héllo wörld — 日本語 🚀\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/utf8.txt\",\n  \"size\": 33\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "read-file",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "héllo wörld — 日本語 🚀\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "read-file",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/utf8.txt\",\n  \"content\": \"héllo wörld — 日本語 🚀\\n\",\n  \"size\": 33,\n  \"lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "read-file",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "content: \"éllo wörld — 日本語 🚀\\nsecond line\\n\"\nlines: 2\npath: {DIR}/utf8.txt\nsize: 44\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "read-file",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "{\n  \"content\": \"éllo wörld — 日本語 🚀\\nsecond line\\n\",\n  \"lines\": 2,\n  \"path\": \"{DIR}/utf8.txt\",\n  \"size\": 44\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "read-file",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "éllo wörld — 日本語 🚀\nsecond line\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "read-file",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/utf8.txt\",\n  \"content\": \"éllo wörld — 日本語 🚀\\nsecond line\\n\",\n  \"size\": 44,\n  \"lines\": 2\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "extract-lines",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "content: \"1: héllo wörld — 日本語 🚀\\n2: second line\\n\"\nlines: 2\npath: {DIR}/utf8.txt\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "extract-lines",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "{\n  \"content\": \"1: héllo wörld — 日本語 🚀\\n2: second line\\n\",\n  \"lines\": 2,\n  \"path\": \"{DIR}/utf8.txt\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "extract-lines",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "1: héllo wörld — 日本語 🚀\n2: second line\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "extract-lines",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/utf8.txt\",\n  \"content\": \"1: héllo wörld — 日本語 🚀\\n2: second line\\n\",\n  \"lines\": 2\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "extract-lines",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--lines",
+   "1"
+  ],
+  "stdout": "content: \"1: héllo wörld — 日本語 🚀\\n\"\nlines: 1\npath: {DIR}/utf8.txt\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "extract-lines",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--lines",
+   "1"
+  ],
+  "stdout": "{\n  \"content\": \"1: héllo wörld — 日本語 🚀\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/utf8.txt\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "extract-lines",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--lines",
+   "1"
+  ],
+  "stdout": "1: héllo wörld — 日本語 🚀\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "extract-lines",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--lines",
+   "1"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/utf8.txt\",\n  \"content\": \"1: héllo wörld — 日本語 🚀\\n\",\n  \"lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "extract-lines",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "content: \"2: second line\\n\"\nlines: 1\npath: {DIR}/utf8.txt\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "extract-lines",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "{\n  \"content\": \"2: second line\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/utf8.txt\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "extract-lines",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "2: second line\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "extract-lines",
+   "--path",
+   "{DIR}/utf8.txt",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/utf8.txt\",\n  \"content\": \"2: second line\\n\",\n  \"lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "read-file",
+   "--path",
+   "{DIR}/empty.txt"
+  ],
+  "stdout": "content: \"\"\npath: {DIR}/empty.txt\nsize: 0\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "read-file",
+   "--path",
+   "{DIR}/empty.txt"
+  ],
+  "stdout": "{\n  \"content\": \"\",\n  \"path\": \"{DIR}/empty.txt\",\n  \"size\": 0\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "read-file",
+   "--path",
+   "{DIR}/empty.txt"
+  ],
+  "stdout": "\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "read-file",
+   "--path",
+   "{DIR}/empty.txt"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/empty.txt\",\n  \"content\": \"\",\n  \"size\": 0\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "read-file",
+   "--path",
+   "{DIR}/empty.txt",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "content: \"\"\nnote: \"line 1 is past the end: the file has 0 lines\"\npath: {DIR}/empty.txt\nsize: 0\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "read-file",
+   "--path",
+   "{DIR}/empty.txt",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "{\n  \"content\": \"\",\n  \"note\": \"line 1 is past the end: the file has 0 lines\",\n  \"path\": \"{DIR}/empty.txt\",\n  \"size\": 0\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "read-file",
+   "--path",
+   "{DIR}/empty.txt",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "read-file",
+   "--path",
+   "{DIR}/empty.txt",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/empty.txt\",\n  \"content\": \"\",\n  \"size\": 0,\n  \"note\": \"line 1 is past the end: the file has 0 lines\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "read-file",
+   "--path",
+   "{DIR}/empty.txt",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "content: \"\"\nnote: \"offset 1 is past the end: the file is 0 bytes\"\npath: {DIR}/empty.txt\nsize: 0\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "read-file",
+   "--path",
+   "{DIR}/empty.txt",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "{\n  \"content\": \"\",\n  \"note\": \"offset 1 is past the end: the file is 0 bytes\",\n  \"path\": \"{DIR}/empty.txt\",\n  \"size\": 0\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "read-file",
+   "--path",
+   "{DIR}/empty.txt",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "read-file",
+   "--path",
+   "{DIR}/empty.txt",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/empty.txt\",\n  \"content\": \"\",\n  \"size\": 0,\n  \"note\": \"offset 1 is past the end: the file is 0 bytes\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "extract-lines",
+   "--path",
+   "{DIR}/empty.txt",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "content: \"\"\nlines: 0\nnote: \"lines 1-2 are past the end: the file has 0 lines\"\npath: {DIR}/empty.txt\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "extract-lines",
+   "--path",
+   "{DIR}/empty.txt",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "{\n  \"content\": \"\",\n  \"lines\": 0,\n  \"note\": \"lines 1-2 are past the end: the file has 0 lines\",\n  \"path\": \"{DIR}/empty.txt\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "extract-lines",
+   "--path",
+   "{DIR}/empty.txt",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "extract-lines",
+   "--path",
+   "{DIR}/empty.txt",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/empty.txt\",\n  \"content\": \"\",\n  \"lines\": 0,\n  \"note\": \"lines 1-2 are past the end: the file has 0 lines\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "extract-lines",
+   "--path",
+   "{DIR}/empty.txt",
+   "--lines",
+   "1"
+  ],
+  "stdout": "content: \"\"\nlines: 0\nnote: \"line 1 is past the end: the file has 0 lines\"\npath: {DIR}/empty.txt\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "extract-lines",
+   "--path",
+   "{DIR}/empty.txt",
+   "--lines",
+   "1"
+  ],
+  "stdout": "{\n  \"content\": \"\",\n  \"lines\": 0,\n  \"note\": \"line 1 is past the end: the file has 0 lines\",\n  \"path\": \"{DIR}/empty.txt\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "extract-lines",
+   "--path",
+   "{DIR}/empty.txt",
+   "--lines",
+   "1"
+  ],
+  "stdout": "\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "extract-lines",
+   "--path",
+   "{DIR}/empty.txt",
+   "--lines",
+   "1"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/empty.txt\",\n  \"content\": \"\",\n  \"lines\": 0,\n  \"note\": \"line 1 is past the end: the file has 0 lines\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "extract-lines",
+   "--path",
+   "{DIR}/empty.txt",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "content: \"\"\nlines: 0\npath: {DIR}/empty.txt\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "extract-lines",
+   "--path",
+   "{DIR}/empty.txt",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "{\n  \"content\": \"\",\n  \"lines\": 0,\n  \"path\": \"{DIR}/empty.txt\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "extract-lines",
+   "--path",
+   "{DIR}/empty.txt",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "extract-lines",
+   "--path",
+   "{DIR}/empty.txt",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/empty.txt\",\n  \"content\": \"\",\n  \"lines\": 0\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "read-file",
+   "--path",
+   "{DIR}/notes.dat"
+  ],
+  "stdout": "content: \"plain text\\n\"\nlines: 1\npath: {DIR}/notes.dat\nsize: 11\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "read-file",
+   "--path",
+   "{DIR}/notes.dat"
+  ],
+  "stdout": "{\n  \"content\": \"plain text\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/notes.dat\",\n  \"size\": 11\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "read-file",
+   "--path",
+   "{DIR}/notes.dat"
+  ],
+  "stdout": "plain text\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "read-file",
+   "--path",
+   "{DIR}/notes.dat"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/notes.dat\",\n  \"content\": \"plain text\\n\",\n  \"size\": 11,\n  \"lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "read-file",
+   "--path",
+   "{DIR}/notes.dat",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "content: \"plain text\\n\"\nlines: 1\npath: {DIR}/notes.dat\nsize: 11\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "read-file",
+   "--path",
+   "{DIR}/notes.dat",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "{\n  \"content\": \"plain text\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/notes.dat\",\n  \"size\": 11\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "read-file",
+   "--path",
+   "{DIR}/notes.dat",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "plain text\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "read-file",
+   "--path",
+   "{DIR}/notes.dat",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/notes.dat\",\n  \"content\": \"plain text\\n\",\n  \"size\": 11,\n  \"lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "read-file",
+   "--path",
+   "{DIR}/notes.dat",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "content: \"lain text\\n\"\nlines: 1\npath: {DIR}/notes.dat\nsize: 10\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "read-file",
+   "--path",
+   "{DIR}/notes.dat",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "{\n  \"content\": \"lain text\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/notes.dat\",\n  \"size\": 10\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "read-file",
+   "--path",
+   "{DIR}/notes.dat",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "lain text\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "read-file",
+   "--path",
+   "{DIR}/notes.dat",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/notes.dat\",\n  \"content\": \"lain text\\n\",\n  \"size\": 10,\n  \"lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.dat",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "content: \"1: plain text\\n\"\nlines: 1\npath: {DIR}/notes.dat\ntotal_lines: 1\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.dat",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "{\n  \"content\": \"1: plain text\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/notes.dat\",\n  \"total_lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.dat",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "1: plain text\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.dat",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/notes.dat\",\n  \"content\": \"1: plain text\\n\",\n  \"lines\": 1,\n  \"total_lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.dat",
+   "--lines",
+   "1"
+  ],
+  "stdout": "content: \"1: plain text\\n\"\nlines: 1\npath: {DIR}/notes.dat\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.dat",
+   "--lines",
+   "1"
+  ],
+  "stdout": "{\n  \"content\": \"1: plain text\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/notes.dat\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.dat",
+   "--lines",
+   "1"
+  ],
+  "stdout": "1: plain text\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.dat",
+   "--lines",
+   "1"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/notes.dat\",\n  \"content\": \"1: plain text\\n\",\n  \"lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.dat",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "content: \"1: plain text\\n\"\nlines: 1\npath: {DIR}/notes.dat\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.dat",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "{\n  \"content\": \"1: plain text\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/notes.dat\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.dat",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "1: plain text\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.dat",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/notes.dat\",\n  \"content\": \"1: plain text\\n\",\n  \"lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "read-file",
+   "--path",
+   "{DIR}/notes.db"
+  ],
+  "stdout": "content: \"plain text\\n\"\nlines: 1\npath: {DIR}/notes.db\nsize: 11\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "read-file",
+   "--path",
+   "{DIR}/notes.db"
+  ],
+  "stdout": "{\n  \"content\": \"plain text\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/notes.db\",\n  \"size\": 11\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "read-file",
+   "--path",
+   "{DIR}/notes.db"
+  ],
+  "stdout": "plain text\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "read-file",
+   "--path",
+   "{DIR}/notes.db"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/notes.db\",\n  \"content\": \"plain text\\n\",\n  \"size\": 11,\n  \"lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "read-file",
+   "--path",
+   "{DIR}/notes.db",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "content: \"plain text\\n\"\nlines: 1\npath: {DIR}/notes.db\nsize: 11\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "read-file",
+   "--path",
+   "{DIR}/notes.db",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "{\n  \"content\": \"plain text\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/notes.db\",\n  \"size\": 11\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "read-file",
+   "--path",
+   "{DIR}/notes.db",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "plain text\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "read-file",
+   "--path",
+   "{DIR}/notes.db",
+   "--line-start",
+   "1",
+   "--line-count",
+   "1"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/notes.db\",\n  \"content\": \"plain text\\n\",\n  \"size\": 11,\n  \"lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "read-file",
+   "--path",
+   "{DIR}/notes.db",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "content: \"lain text\\n\"\nlines: 1\npath: {DIR}/notes.db\nsize: 10\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "read-file",
+   "--path",
+   "{DIR}/notes.db",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "{\n  \"content\": \"lain text\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/notes.db\",\n  \"size\": 10\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "read-file",
+   "--path",
+   "{DIR}/notes.db",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "lain text\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "read-file",
+   "--path",
+   "{DIR}/notes.db",
+   "--start-offset",
+   "1"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/notes.db\",\n  \"content\": \"lain text\\n\",\n  \"size\": 10,\n  \"lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.db",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "content: \"1: plain text\\n\"\nlines: 1\npath: {DIR}/notes.db\ntotal_lines: 1\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.db",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "{\n  \"content\": \"1: plain text\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/notes.db\",\n  \"total_lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.db",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "1: plain text\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.db",
+   "--start",
+   "1",
+   "--end",
+   "2"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/notes.db\",\n  \"content\": \"1: plain text\\n\",\n  \"lines\": 1,\n  \"total_lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.db",
+   "--lines",
+   "1"
+  ],
+  "stdout": "content: \"1: plain text\\n\"\nlines: 1\npath: {DIR}/notes.db\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.db",
+   "--lines",
+   "1"
+  ],
+  "stdout": "{\n  \"content\": \"1: plain text\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/notes.db\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.db",
+   "--lines",
+   "1"
+  ],
+  "stdout": "1: plain text\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.db",
+   "--lines",
+   "1"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/notes.db\",\n  \"content\": \"1: plain text\\n\",\n  \"lines\": 1\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "toon",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.db",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "content: \"1: plain text\\n\"\nlines: 1\npath: {DIR}/notes.db\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.db",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "{\n  \"content\": \"1: plain text\\n\",\n  \"lines\": 1,\n  \"path\": \"{DIR}/notes.db\"\n}\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "text",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.db",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "1: plain text\n\n",
+  "exit": 0
+ },
+ {
+  "args": [
+   "--format",
+   "json",
+   "--full",
+   "extract-lines",
+   "--path",
+   "{DIR}/notes.db",
+   "--pattern",
+   "e"
+  ],
+  "stdout": "{\n  \"path\": \"{DIR}/notes.db\",\n  \"content\": \"1: plain text\\n\",\n  \"lines\": 1\n}\n",
+  "exit": 0
+ }
+]
