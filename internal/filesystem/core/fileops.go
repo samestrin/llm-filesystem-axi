@@ -241,6 +241,10 @@ func copyDir(src, dst string) error {
 // cross-filesystem move takes.
 var renamePath = os.Rename
 
+// makeDir is os.Mkdir, swappable so a test can fail or race directory
+// creation part-way through a chain of missing parents.
+var makeDir = os.Mkdir
+
 // MoveFileOptions contains input parameters for MoveFile
 type MoveFileOptions struct {
 	Source      string
@@ -290,8 +294,11 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 		return nil, err
 	}
 
-	// Create destination directory if needed
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
+	// Create destination directory if needed. A move that then fails or is
+	// refused removes the directories made here that are still empty.
+	created, err := mkdirAllTracked(filepath.Dir(dstPath))
+	if err != nil {
+		removeCreatedDirs(created)
 		return nil, fmt.Errorf("failed to create destination directory: %w", err)
 	}
 
@@ -302,13 +309,25 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 		// destination where a rename leaves the link.
 		if isLink {
 			if err := moveLink(srcPath, dstPath, linkTarget); err != nil {
+				removeCreatedDirs(created)
 				return nil, fmt.Errorf("failed to move symlink: %w", err)
 			}
 		} else if srcInfo.IsDir() {
 			if err := checkTreeRegular(srcPath); err != nil {
+				removeCreatedDirs(created)
 				return nil, err
 			}
+			// The destination root is made here rather than by copyDir, so
+			// it is claimed only when this mkdir made it: an entry another
+			// process put there is used or refused, never removed.
+			if err := makeDir(dstPath, srcInfo.Mode()); err == nil {
+				created = append([]string{dstPath}, created...)
+			} else if info, serr := os.Stat(dstPath); !errors.Is(err, fs.ErrExist) || serr != nil || !info.IsDir() {
+				removeCreatedDirs(created)
+				return nil, fmt.Errorf("failed to move directory: %w", err)
+			}
 			if err := copyDir(srcPath, dstPath); err != nil {
+				removeCreatedDirs(created)
 				return nil, fmt.Errorf("failed to move directory: %w", err)
 			}
 			// RemoveAll empties what it can before it fails, so all that can
@@ -318,6 +337,7 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 			}
 		} else {
 			if err := copyFile(srcPath, dstPath); err != nil {
+				removeCreatedDirs(created)
 				return nil, fmt.Errorf("failed to move file: %w", err)
 			}
 			// The copy is kept: the data is safe in both places, and deleting
@@ -339,6 +359,55 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 		RelativeTargetMayBreak: isLink && !filepath.IsAbs(linkTarget) &&
 			filepath.Dir(srcPath) != filepath.Dir(dstPath),
 	}, nil
+}
+
+// mkdirAllTracked is os.MkdirAll that returns the directories it created,
+// deepest first, so a caller that then fails can remove exactly those. Each
+// missing component is made with its own mkdir and recorded only when that
+// mkdir succeeds, so a path another process made meanwhile is never claimed.
+// On error it returns the ones made before the failure.
+func mkdirAllTracked(dir string) ([]string, error) {
+	var missing []string
+	for d := dir; ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(d); err == nil || !os.IsNotExist(err) {
+			break
+		}
+		missing = append(missing, d)
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	var created []string
+	for i := len(missing) - 1; i >= 0; i-- {
+		d := missing[i]
+		if err := makeDir(d, 0755); err != nil {
+			// Made by someone else since the Lstat: usable, but not ours.
+			if info, serr := os.Stat(d); errors.Is(err, fs.ErrExist) && serr == nil && info.IsDir() {
+				continue
+			}
+			return created, err
+		}
+		created = append([]string{d}, created...)
+	}
+	// An existing component that is not a directory (or the path under one)
+	// stops the walk above without an error; report it as MkdirAll does.
+	info, err := os.Stat(dir)
+	if err != nil {
+		return created, err
+	}
+	if !info.IsDir() {
+		return created, &fs.PathError{Op: "mkdir", Path: dir, Err: errors.New("not a directory")}
+	}
+	return created, nil
+}
+
+// removeCreatedDirs removes the directories mkdirAllTracked made, deepest
+// first. os.Remove leaves a directory that is not empty, so anything a failed
+// copy wrote, or another process put there, is kept.
+func removeCreatedDirs(dirs []string) {
+	for _, d := range dirs {
+		os.Remove(d)
+	}
 }
 
 // moveLink recreates the link src, whose text is target, at dst and removes
