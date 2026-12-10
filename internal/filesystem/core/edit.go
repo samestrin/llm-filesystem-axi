@@ -930,6 +930,7 @@ type MultiEditOperation struct {
 }
 
 // MultiEditResult represents the detailed result of EditMultipleBlocks (fast-filesystem parity)
+// Symlink and TargetWritten are set when Path is a symlink, as on EditResult.
 type MultiEditResult struct {
 	Message         string         `json:"message"`
 	Path            string         `json:"path"`
@@ -942,6 +943,8 @@ type MultiEditResult struct {
 	EditResults     []EditOpResult `json:"edit_results"`
 	BackupCreated   *string        `json:"backup_created"`
 	BackupEnabled   bool           `json:"backup_enabled"`
+	Symlink         bool           `json:"symlink,omitempty"`
+	TargetWritten   string         `json:"target_written,omitempty"`
 	Size            int64          `json:"size"`
 	SizeReadable    string         `json:"size_readable"`
 	Timestamp       string         `json:"timestamp"`
@@ -991,6 +994,7 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 		return nil, err
 	}
 
+	target, symlink := editSymlinkTarget(normalizedPath)
 	originalLines := 0
 	totalChanges := 0
 	successfulEdits := 0
@@ -1150,12 +1154,17 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 	if unmatched > 0 {
 		message += fmt.Sprintf("; %d did not apply", unmatched)
 	}
+	// The backup is named after the path given, so through a link it sits
+	// beside the link, not the file that changed.
+	if symlink && backupPath != nil {
+		message += fmt.Sprintf("; the backup %s is beside the symlink %s, not beside its target %s", *backupPath, normalizedPath, target)
+	}
 	if inPlace != "" {
 		message += inPlaceNote(inPlace)
 	}
 	message += lockNote
 
-	return &MultiEditResult{
+	result := &MultiEditResult{
 		Message:         message,
 		Path:            normalizedPath,
 		TotalEdits:      len(opts.Edits),
@@ -1172,7 +1181,12 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 		Timestamp:       time.Now().UTC().Format(time.RFC3339),
 		Replacements:    replacements,
 		InPlace:         inPlace != "",
-	}, nil
+	}
+	if symlink {
+		result.Symlink = true
+		result.TargetWritten = target
+	}
+	return result, nil
 }
 
 // truncatePreview truncates a string to maxLen characters with ellipsis
