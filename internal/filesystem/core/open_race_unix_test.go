@@ -76,6 +76,10 @@ func TestReadPathsRejectAFIFOWithoutBlocking(t *testing.T) {
 			_, err := isBinaryFile(fifo)
 			return err
 		}},
+		{"binary content check", func() error {
+			_, err := isBinaryContent(fifo)
+			return err
+		}},
 		{"replace read", func() error {
 			_, err := readReplaceFile(fifo)
 			return err

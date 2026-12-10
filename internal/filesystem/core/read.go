@@ -2,6 +2,7 @@ package core
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -327,6 +328,45 @@ func openRegularPath(path string) (*os.File, error) {
 		return nil, fmt.Errorf("%w: %s", errNotRegularFile, path)
 	}
 	return file, err
+}
+
+// binarySniffSize is how much of a file the binary content check looks at.
+const binarySniffSize = 512
+
+// readSniff returns up to the first binarySniffSize bytes of path. A file it
+// cannot open or read is an error, never a verdict (epic 14 T2).
+func readSniff(path string) ([]byte, error) {
+	file, err := openRegularFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	buf := make([]byte, binarySniffSize)
+	n, err := file.Read(buf)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	return buf[:n], nil
+}
+
+// isBinaryContent reports whether path holds binary content: a NUL in its first
+// 512 bytes. An empty file is text. Invalid UTF-8 with no NUL is text here too
+// (epic 35, debt row ddbc5700b8b9b72a). The reads use this check alone; the
+// searches add their extension list and empty-file rule in isBinaryFile, so the
+// two agree on content (epic 35 T1).
+func isBinaryContent(path string) (bool, error) {
+	head, err := readSniff(path)
+	if err != nil {
+		return false, err
+	}
+	return hasBinaryContent(head), nil
+}
+
+// hasBinaryContent is the content check itself, shared by isBinaryContent and
+// isBinaryFile: a NUL anywhere in head.
+func hasBinaryContent(head []byte) bool {
+	return bytes.IndexByte(head, 0) >= 0
 }
 
 func readEntireFile(path string) (string, int, error) {
