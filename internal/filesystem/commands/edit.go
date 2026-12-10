@@ -133,9 +133,9 @@ func appendEditLockWarning(msg, message string) string {
 
 // appendEditSymlink names the file an edit through a link changed, in the
 // line the write commands use, so text shows what TOON and JSON do.
-func appendEditSymlink(msg string, result *core.EditResult) string {
-	if result.Symlink {
-		msg += "\nSymlink: " + result.TargetWritten
+func appendEditSymlink(msg string, symlink bool, target string) string {
+	if symlink {
+		msg += "\nSymlink: " + target
 	}
 	return msg
 }
@@ -168,7 +168,7 @@ func editBlockCmd() *cobra.Command {
 			}
 			OutputResult(result, func() string {
 				msg := fmt.Sprintf("Edited %s: %d change(s)", result.Path, result.Changes)
-				msg = appendEditSymlink(msg, result)
+				msg = appendEditSymlink(msg, result.Symlink, result.TargetWritten)
 				return appendEditLockWarning(msg, result.Message)
 			})
 		},
@@ -212,7 +212,7 @@ func editBlocksCmd() *cobra.Command {
 			}
 			OutputResult(result, func() string {
 				msg := fmt.Sprintf("Edited %s: %d change(s)", result.Path, result.Changes)
-				msg = appendEditSymlink(msg, result)
+				msg = appendEditSymlink(msg, result.Symlink, result.TargetWritten)
 				return appendEditLockWarning(msg, result.Message)
 			})
 		},
@@ -258,6 +258,7 @@ func editMultipleBlocksCmd() *cobra.Command {
 				if result.BackupCreated != nil {
 					msg += fmt.Sprintf("\nBackup: %s", *result.BackupCreated)
 				}
+				msg = appendEditSymlink(msg, result.Symlink, result.TargetWritten)
 				// TEXT prints neither in_place nor message, so without this a
 				// reader could not tell the write was not atomic, or why.
 				if result.InPlace {
@@ -307,7 +308,7 @@ func safeEditCmd() *cobra.Command {
 				if result.Backup != "" {
 					msg += fmt.Sprintf("\nBackup: %s", result.Backup)
 				}
-				msg = appendEditSymlink(msg, result)
+				msg = appendEditSymlink(msg, result.Symlink, result.TargetWritten)
 				// TEXT prints neither in_place nor message, so without this a
 				// reader could not tell the write was not atomic, or why.
 				if result.InPlace {
@@ -366,7 +367,7 @@ func editFileCmd() *cobra.Command {
 				return
 			}
 			OutputResult(result, func() string {
-				return appendEditSymlink(fmt.Sprintf("%s at line %d: %s", operation, line, result.Message), result)
+				return appendEditSymlink(fmt.Sprintf("%s at line %d: %s", operation, line, result.Message), result.Symlink, result.TargetWritten)
 			})
 		},
 	}
