@@ -166,3 +166,112 @@ func TestTextFileReadOutputIsUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// Epic 35 T3: read-multiple-files returned a binary entry's bytes rewritten as
+// U+FFFD, charged its size to the budget, and past the budget skipped it as
+// truncated. A binary entry now carries read-file's fields in every format,
+// counts as read, and is never in the re-request hint: re-reading it returns
+// nothing more. The missing path keeps the exit at 1; the binary one adds no
+// failure of its own.
+func TestReadMultipleFilesBinaryEntrySaysBinary(t *testing.T) {
+	bin := randomBinaryFile(t)
+	text := filepath.Join(t.TempDir(), "text.txt")
+	mustWrite(t, text, strings.Repeat("x", 100))
+	missing := filepath.Join(t.TempDir(), "missing.txt")
+	// Budget 50: the text file is cut and the binary entry comes after it.
+	args := []string{"read-multiple-files", "--paths", text + "," + bin + "," + missing, "--max-total-size", "50"}
+
+	jout, _, code := runCLI(t, append([]string{"--format", "json"}, args...)...)
+	if code != 1 {
+		t.Errorf("json exit = %d, want 1 for the missing path", code)
+	}
+	var doc struct {
+		Files     []map[string]any `json:"files"`
+		Success   int              `json:"success"`
+		Failed    int              `json:"failed"`
+		Skipped   int              `json:"skipped"`
+		NextSteps []string         `json:"next_steps"`
+	}
+	if err := json.Unmarshal([]byte(jout), &doc); err != nil {
+		t.Fatalf("not one JSON document: %v\n%s", err, jout)
+	}
+	if doc.Success != 2 || doc.Failed != 1 || doc.Skipped != 0 {
+		t.Errorf("success=%d failed=%d skipped=%d, want 2, 1, 0", doc.Success, doc.Failed, doc.Skipped)
+	}
+	entry := doc.Files[1]
+	note, _ := entry["note"].(string)
+	if entry["binary"] != true || entry["content"] != "" || entry["size"] != 3000.0 ||
+		entry["truncated"] != nil || !strings.Contains(note, "xxd") {
+		t.Errorf("binary entry = %v, want binary true, no content, size 3000, the note, not truncated", entry)
+	}
+	for _, step := range doc.NextSteps {
+		if strings.HasPrefix(step, "Re-request") && strings.Contains(step, bin) {
+			t.Errorf("binary entry is in the re-request hint: %q", step)
+		}
+	}
+	if strings.ContainsRune(jout, '\uFFFD') {
+		t.Error("output holds U+FFFD: the bytes were rewritten and returned")
+	}
+
+	tout, _, _ := runCLI(t, append([]string{"--format", "toon"}, args...)...)
+	for _, field := range []string{"binary: true", "success: 2", "failed: 1"} {
+		if !strings.Contains(tout, field) {
+			t.Errorf("toon output lacks %q:\n%s", field, tout)
+		}
+	}
+	if !strings.Contains(tout, note) {
+		t.Errorf("toon output lacks the note %q:\n%s", note, tout)
+	}
+
+	xout, _, _ := runCLI(t, append([]string{"--format", "text"}, args...)...)
+	if !strings.Contains(xout, "(2 success, 1 failed)") || !strings.Contains(xout, note) ||
+		strings.ContainsRune(xout, '\uFFFD') {
+		t.Errorf("text output = %q, want 2 success, 1 failed, the note and none of the bytes", xout)
+	}
+}
+
+// Epic 35 T3 / AC2: read-multiple-files on text files prints exactly what it
+// did before binary detection, in every format, whole, truncated and --full.
+// The goldens were captured from the built binary at 3ad49c0, before this
+// change.
+func TestTextFileReadMultipleOutputIsUnchanged(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "text_read_multiple_golden.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var goldens []struct {
+		Args   []string `json:"args"`
+		Stdout string   `json:"stdout"`
+		Exit   int      `json:"exit"`
+	}
+	if err := json.Unmarshal(raw, &goldens); err != nil {
+		t.Fatal(err)
+	}
+	if len(goldens) != 9 {
+		t.Fatalf("goldens = %d, want 9", len(goldens))
+	}
+
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(dir, "utf8.txt"), "héllo wörld — 日本語 🚀\nsecond line\n")
+	mustWrite(t, filepath.Join(dir, "empty.txt"), "")
+	mustWrite(t, filepath.Join(dir, "notes.dat"), "plain text\n")
+	mustWrite(t, filepath.Join(dir, "notes.db"), "plain text\n")
+
+	for _, g := range goldens {
+		args := make([]string, len(g.Args))
+		for i, a := range g.Args {
+			args[i] = strings.ReplaceAll(a, "{DIR}", dir)
+		}
+		want := strings.ReplaceAll(g.Stdout, "{DIR}", dir)
+		stdout, _, code := runCLI(t, args...)
+		if code == -1 {
+			code = 0
+		}
+		if stdout != want || code != g.Exit {
+			t.Errorf("%s\nexit %d, want %d\ngot:\n%s\nwant:\n%s", strings.Join(g.Args, " "), code, g.Exit, stdout, g.Stdout)
+		}
+	}
+}

@@ -1,0 +1,110 @@
+[
+  {
+    "args": [
+      "--format",
+      "toon",
+      "read-multiple-files",
+      "--paths",
+      "{DIR}/utf8.txt,{DIR}/empty.txt,{DIR}/notes.dat,{DIR}/notes.db"
+    ],
+    "stdout": "failed: 0\nfiles[4]:\n  - content: \"héllo wörld — 日本語 🚀\\nsecond line\\n\"\n    lines: 2\n    path: {DIR}/utf8.txt\n    size: 45\n  - content: \"\"\n    path: {DIR}/empty.txt\n    size: 0\n  - content: \"plain text\\n\"\n    lines: 1\n    path: {DIR}/notes.dat\n    size: 11\n  - content: \"plain text\\n\"\n    lines: 1\n    path: {DIR}/notes.db\n    size: 11\nsuccess: 4\n",
+    "exit": 0
+  },
+  {
+    "args": [
+      "--format",
+      "toon",
+      "read-multiple-files",
+      "--paths",
+      "{DIR}/utf8.txt,{DIR}/empty.txt,{DIR}/notes.dat,{DIR}/notes.db",
+      "--max-total-size",
+      "12"
+    ],
+    "stdout": "failed: 0\nfiles[4]:\n  - content: héllo wörl\n    next_offset: 12\n    path: {DIR}/utf8.txt\n    size: 12\n    total_size: 45\n    truncated: true\n  - content: \"\"\n    path: {DIR}/empty.txt\n    size: 0\n    truncated: true\n  - content: \"\"\n    path: {DIR}/notes.dat\n    size: 0\n    total_size: 11\n    truncated: true\n  - content: \"\"\n    path: {DIR}/notes.db\n    size: 0\n    total_size: 11\n    truncated: true\nskipped: 3\nsuccess: 1\ntotal_size: 67\ntruncated: true\nhelp[2]: \"Re-request what did not fit: llm-filesystem read-multiple-files --paths {DIR}/utf8.txt,{DIR}/empty.txt,{DIR}/notes.dat,{DIR}/notes.db\",\"Whole files: add --full\"\n",
+    "exit": 0
+  },
+  {
+    "args": [
+      "--format",
+      "toon",
+      "read-multiple-files",
+      "--paths",
+      "{DIR}/utf8.txt,{DIR}/empty.txt,{DIR}/notes.dat,{DIR}/notes.db",
+      "--full"
+    ],
+    "stdout": "failed: 0\nfiles[4]:\n  - content: \"héllo wörld — 日本語 🚀\\nsecond line\\n\"\n    lines: 2\n    path: {DIR}/utf8.txt\n    size: 45\n  - content: \"\"\n    path: {DIR}/empty.txt\n    size: 0\n  - content: \"plain text\\n\"\n    lines: 1\n    path: {DIR}/notes.dat\n    size: 11\n  - content: \"plain text\\n\"\n    lines: 1\n    path: {DIR}/notes.db\n    size: 11\nsuccess: 4\n",
+    "exit": 0
+  },
+  {
+    "args": [
+      "--format",
+      "json",
+      "read-multiple-files",
+      "--paths",
+      "{DIR}/utf8.txt,{DIR}/empty.txt,{DIR}/notes.dat,{DIR}/notes.db"
+    ],
+    "stdout": "{\n  \"failed\": 0,\n  \"files\": [\n    {\n      \"content\": \"héllo wörld — 日本語 🚀\\nsecond line\\n\",\n      \"lines\": 2,\n      \"path\": \"{DIR}/utf8.txt\",\n      \"size\": 45\n    },\n    {\n      \"content\": \"\",\n      \"path\": \"{DIR}/empty.txt\",\n      \"size\": 0\n    },\n    {\n      \"content\": \"plain text\\n\",\n      \"lines\": 1,\n      \"path\": \"{DIR}/notes.dat\",\n      \"size\": 11\n    },\n    {\n      \"content\": \"plain text\\n\",\n      \"lines\": 1,\n      \"path\": \"{DIR}/notes.db\",\n      \"size\": 11\n    }\n  ],\n  \"success\": 4\n}\n",
+    "exit": 0
+  },
+  {
+    "args": [
+      "--format",
+      "json",
+      "read-multiple-files",
+      "--paths",
+      "{DIR}/utf8.txt,{DIR}/empty.txt,{DIR}/notes.dat,{DIR}/notes.db",
+      "--max-total-size",
+      "12"
+    ],
+    "stdout": "{\n  \"failed\": 0,\n  \"files\": [\n    {\n      \"content\": \"héllo wörl\",\n      \"next_offset\": 12,\n      \"path\": \"{DIR}/utf8.txt\",\n      \"size\": 12,\n      \"total_size\": 45,\n      \"truncated\": true\n    },\n    {\n      \"content\": \"\",\n      \"path\": \"{DIR}/empty.txt\",\n      \"size\": 0,\n      \"truncated\": true\n    },\n    {\n      \"content\": \"\",\n      \"path\": \"{DIR}/notes.dat\",\n      \"size\": 0,\n      \"total_size\": 11,\n      \"truncated\": true\n    },\n    {\n      \"content\": \"\",\n      \"path\": \"{DIR}/notes.db\",\n      \"size\": 0,\n      \"total_size\": 11,\n      \"truncated\": true\n    }\n  ],\n  \"next_steps\": [\n    \"Re-request what did not fit: llm-filesystem read-multiple-files --paths {DIR}/utf8.txt,{DIR}/empty.txt,{DIR}/notes.dat,{DIR}/notes.db\",\n    \"Whole files: add --full\"\n  ],\n  \"skipped\": 3,\n  \"success\": 1,\n  \"total_size\": 67,\n  \"truncated\": true\n}\n",
+    "exit": 0
+  },
+  {
+    "args": [
+      "--format",
+      "json",
+      "read-multiple-files",
+      "--paths",
+      "{DIR}/utf8.txt,{DIR}/empty.txt,{DIR}/notes.dat,{DIR}/notes.db",
+      "--full"
+    ],
+    "stdout": "{\n  \"files\": [\n    {\n      \"path\": \"{DIR}/utf8.txt\",\n      \"content\": \"héllo wörld — 日本語 🚀\\nsecond line\\n\",\n      \"size\": 45,\n      \"lines\": 2\n    },\n    {\n      \"path\": \"{DIR}/empty.txt\",\n      \"content\": \"\",\n      \"size\": 0\n    },\n    {\n      \"path\": \"{DIR}/notes.dat\",\n      \"content\": \"plain text\\n\",\n      \"size\": 11,\n      \"lines\": 1\n    },\n    {\n      \"path\": \"{DIR}/notes.db\",\n      \"content\": \"plain text\\n\",\n      \"size\": 11,\n      \"lines\": 1\n    }\n  ],\n  \"success\": 4,\n  \"failed\": 0\n}\n",
+    "exit": 0
+  },
+  {
+    "args": [
+      "--format",
+      "text",
+      "read-multiple-files",
+      "--paths",
+      "{DIR}/utf8.txt,{DIR}/empty.txt,{DIR}/notes.dat,{DIR}/notes.db"
+    ],
+    "stdout": "Read 4 files (4 success, 0 failed)\n\n--- {DIR}/utf8.txt (45 bytes, 2 lines) ---\nhéllo wörld — 日本語 🚀\nsecond line\n\n--- {DIR}/empty.txt (0 bytes, 0 lines) ---\n\n--- {DIR}/notes.dat (11 bytes, 1 lines) ---\nplain text\n\n--- {DIR}/notes.db (11 bytes, 1 lines) ---\nplain text\n\n",
+    "exit": 0
+  },
+  {
+    "args": [
+      "--format",
+      "text",
+      "read-multiple-files",
+      "--paths",
+      "{DIR}/utf8.txt,{DIR}/empty.txt,{DIR}/notes.dat,{DIR}/notes.db",
+      "--max-total-size",
+      "12"
+    ],
+    "stdout": "Read 4 files (1 success, 0 failed)\n\n--- {DIR}/utf8.txt (12 bytes, 0 lines) ---\nhéllo wörl\n--- {DIR}/empty.txt (0 bytes, 0 lines) ---\n\n--- {DIR}/notes.dat (0 bytes, 0 lines) ---\n\n--- {DIR}/notes.db (0 bytes, 0 lines) ---\n\n\nNext steps:\n  - Re-request what did not fit: llm-filesystem read-multiple-files --paths {DIR}/utf8.txt,{DIR}/empty.txt,{DIR}/notes.dat,{DIR}/notes.db\n  - Whole files: add --full\n",
+    "exit": 0
+  },
+  {
+    "args": [
+      "--format",
+      "text",
+      "read-multiple-files",
+      "--paths",
+      "{DIR}/utf8.txt,{DIR}/empty.txt,{DIR}/notes.dat,{DIR}/notes.db",
+      "--full"
+    ],
+    "stdout": "Read 4 files (4 success, 0 failed)\n\n--- {DIR}/utf8.txt (45 bytes, 2 lines) ---\nhéllo wörld — 日本語 🚀\nsecond line\n\n--- {DIR}/empty.txt (0 bytes, 0 lines) ---\n\n--- {DIR}/notes.dat (11 bytes, 1 lines) ---\nplain text\n\n--- {DIR}/notes.db (11 bytes, 1 lines) ---\nplain text\n\n",
+    "exit": 0
+  }
+]
