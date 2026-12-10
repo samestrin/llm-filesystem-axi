@@ -64,7 +64,7 @@ A read that starts at or past the end of the file still succeeds — the remaind
 
 `get-file-info` names a symlink with `symlink: true` and its raw `target` — the link's stored path exactly as written, unresolved — alongside the fields of what the link points to. A dangling link is described by its own link info instead of reported as missing; a loop or an unreachable target stays an error.
 
-`write-file`, `write-multiple-files` and `large-write-file` write through a final symlink into its target — the behaviour is unchanged — but now say so: the result carries `symlink: true` and `target_written`, the resolved path the bytes landed in, in TOON, JSON and text. For a dangling link, `target_written` names the file the write created. The five `edit-*` commands still report a plain success through a link.
+`write-file`, `write-multiple-files` and `large-write-file` write through a final symlink into its target — the behaviour is unchanged — but now say so: the result carries `symlink: true` and `target_written`, the resolved path the bytes landed in, in TOON, JSON and text. For a dangling link, `target_written` names the file the write created. The five edit commands — `edit-block`, `edit-blocks`, `edit-multiple-blocks`, `safe-edit` and `edit-file` — still report a plain success through a link.
 
 ### Editing Files
 
