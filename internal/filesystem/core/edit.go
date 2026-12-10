@@ -19,18 +19,22 @@ import (
 // DryRun marks a preview in every format, the way SyncResult does; a marker in
 // the TEXT renderer alone leaves TOON and JSON unable to tell a preview from an
 // applied edit.
+// Symlink and TargetWritten are set when Path is a symlink: the edit changed
+// the file the link resolves to, as WriteFileResult reports for a write.
 type EditResult struct {
-	Path         string `json:"path"`
-	Success      bool   `json:"success"`
-	Changes      int    `json:"changes"`
-	Unmatched    int    `json:"unmatched,omitempty"`
-	Backup       string `json:"backup,omitempty"`
-	Message      string `json:"message"`
-	OldContent   string `json:"old_content,omitempty"`
-	NewContent   string `json:"new_content,omitempty"`
-	DryRun       bool   `json:"dry_run,omitempty"`
-	Replacements int    `json:"replacements,omitempty"`
-	InPlace      bool   `json:"in_place,omitempty"`
+	Path          string `json:"path"`
+	Success       bool   `json:"success"`
+	Changes       int    `json:"changes"`
+	Unmatched     int    `json:"unmatched,omitempty"`
+	Backup        string `json:"backup,omitempty"`
+	Symlink       bool   `json:"symlink,omitempty"`
+	TargetWritten string `json:"target_written,omitempty"`
+	Message       string `json:"message"`
+	OldContent    string `json:"old_content,omitempty"`
+	NewContent    string `json:"new_content,omitempty"`
+	DryRun        bool   `json:"dry_run,omitempty"`
+	Replacements  int    `json:"replacements,omitempty"`
+	InPlace       bool   `json:"in_place,omitempty"`
 }
 
 // AmbiguousMatchError refuses an edit whose old string occurs more than once.
@@ -332,6 +336,26 @@ func fileMode(info fs.FileInfo) fs.FileMode {
 	return info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
 }
 
+// editSymlinkTarget names the file an edit through a final symlink changes,
+// resolved before the edit as a write does. A link that cannot be resolved
+// cannot be read either, so its error is left to the edit, which reports it as
+// it always has; a dangling link's read error is unchanged for the same reason.
+func editSymlinkTarget(path string) (target string, symlink bool) {
+	target, symlink, err := resolveWriteSymlink(path)
+	if err != nil {
+		return "", false
+	}
+	return target, symlink
+}
+
+// markSymlink records on result that the edit went through a link to target.
+func markSymlink(result *EditResult, target string, symlink bool) {
+	if symlink {
+		result.Symlink = true
+		result.TargetWritten = target
+	}
+}
+
 // EditBlockOptions contains input parameters for EditBlock
 type EditBlockOptions struct {
 	ReplaceAll  bool
@@ -363,6 +387,7 @@ func EditBlock(opts EditBlockOptions) (*EditResult, error) {
 		return nil, err
 	}
 
+	target, symlink := editSymlinkTarget(normalizedPath)
 	replacements := 0
 	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(content string) (string, bool, error) {
 		newContent, n, err := replaceMatches(content, opts.OldString, opts.NewString, opts.ReplaceAll, 0, "old_string")
@@ -386,6 +411,7 @@ func EditBlock(opts EditBlockOptions) (*EditResult, error) {
 		Replacements: replacements,
 		Message:      "Edit completed successfully",
 	}
+	markSymlink(result, target, symlink)
 	if inPlace != "" {
 		result.InPlace = true
 		result.Message += inPlaceNote(inPlace)
@@ -427,6 +453,7 @@ func EditBlocks(opts EditBlocksOptions) (*EditResult, error) {
 		return nil, err
 	}
 
+	target, symlink := editSymlinkTarget(normalizedPath)
 	changes := 0
 	unmatched := 0
 	replacements := 0
@@ -485,7 +512,7 @@ func EditBlocks(opts EditBlocksOptions) (*EditResult, error) {
 	}
 	message += lockNote
 
-	return &EditResult{
+	result := &EditResult{
 		Path:         normalizedPath,
 		Success:      true,
 		Changes:      changes,
@@ -493,7 +520,9 @@ func EditBlocks(opts EditBlocksOptions) (*EditResult, error) {
 		Replacements: replacements,
 		Message:      message,
 		InPlace:      inPlace != "",
-	}, nil
+	}
+	markSymlink(result, target, symlink)
+	return result, nil
 }
 
 // SafeEditOptions contains input parameters for SafeEdit
@@ -530,6 +559,8 @@ func SafeEdit(opts SafeEditOptions) (*EditResult, error) {
 	}
 
 	result := &EditResult{Path: normalizedPath, Success: true, Changes: 1, DryRun: opts.DryRun}
+	target, symlink := editSymlinkTarget(normalizedPath)
+	markSymlink(result, target, symlink)
 	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(contentStr string) (string, bool, error) {
 		// Refused before the dry-run return too: a preview of a first-match edit
 		// previews an edit the tool must not make.
@@ -568,6 +599,12 @@ func SafeEdit(opts SafeEditOptions) (*EditResult, error) {
 		return result, nil
 	}
 	result.Message = "Edit completed successfully"
+	// The backup is named after the path given, so through a link it sits
+	// beside the link, where a caller looking beside the changed file would
+	// not find it.
+	if symlink && result.Backup != "" {
+		result.Message += fmt.Sprintf("; the backup %s is beside the symlink %s, not beside its target %s", result.Backup, normalizedPath, target)
+	}
 	if inPlace != "" {
 		result.InPlace = true
 		result.Message += inPlaceNote(inPlace)
@@ -628,6 +665,7 @@ func EditFile(opts EditFileOptions) (*EditResult, error) {
 		return nil, err
 	}
 
+	target, symlink := editSymlinkTarget(normalizedPath)
 	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(fileContent string) (string, bool, error) {
 		lines := strings.Split(fileContent, "\n")
 
@@ -670,6 +708,7 @@ func EditFile(opts EditFileOptions) (*EditResult, error) {
 		Changes: 1,
 		Message: fmt.Sprintf("Operation '%s' completed successfully", opts.Operation),
 	}
+	markSymlink(result, target, symlink)
 	if inPlace != "" {
 		result.InPlace = true
 		result.Message += inPlaceNote(inPlace)
