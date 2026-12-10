@@ -254,3 +254,54 @@ func TestMkdirAllTrackedNeverClaimsAForeignPath(t *testing.T) {
 		t.Errorf("foreign file %s removed: %v", foreignFile, err)
 	}
 }
+
+// raceAtDestination makes the mkdir of dst lose a race: foreign is called to
+// put another process's entry there first, and the mkdir reports EEXIST.
+func raceAtDestination(t *testing.T, dst string, foreign func()) {
+	t.Helper()
+	orig := makeDir
+	makeDir = func(name string, perm os.FileMode) error {
+		if name == dst {
+			foreign()
+			return syscall.EEXIST
+		}
+		return orig(name, perm)
+	}
+	t.Cleanup(func() { makeDir = orig })
+}
+
+// Epic 36 T2 (review): the directory branch claimed the destination root from
+// an earlier Lstat, so an entry another process put there before copyDir ran
+// was removed by the cleanup as if this call had made it. Only a mkdir this
+// call made counts; a foreign empty directory or file at the destination is
+// left alone when the move then fails.
+func TestMoveFileFailedDirCopyKeepsAForeignDestination(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-300 directory")
+	}
+	for _, tc := range []struct {
+		name    string
+		foreign func(string)
+	}{
+		{"empty directory", func(p string) { os.Mkdir(p, 0o755) }},
+		{"regular file", func(p string) { os.WriteFile(p, []byte("theirs"), 0o644) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), "tree")
+			if err := os.Mkdir(src, 0o300); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(src, 0o755) })
+			dst := filepath.Join(t.TempDir(), "one", "tree")
+			raceAtDestination(t, dst, func() { tc.foreign(dst) })
+			forceCopyFallback(t)
+
+			if _, err := MoveFile(MoveFileOptions{Source: src, Destination: dst}); err == nil {
+				t.Fatal("MoveFile succeeded copying an unreadable directory")
+			}
+			if _, err := os.Lstat(dst); err != nil {
+				t.Errorf("foreign %s at %s removed by the cleanup: %v", tc.name, dst, err)
+			}
+		})
+	}
+}
