@@ -461,6 +461,13 @@ func searchReplaceText(result *core.SearchReplaceResult) string {
 	if n := len(result.Skipped); n > 0 {
 		msg += fmt.Sprintf(" (%d skipped)", n)
 	}
+	// TOON and JSON name the target on each entry; text has no per-file line,
+	// so a file changed through a link gets one (epic 37 T3).
+	for _, file := range result.Results {
+		if file.Symlink {
+			msg += "\nSymlink: " + file.Path + " -> " + file.TargetWritten
+		}
+	}
 	return msg
 }
 

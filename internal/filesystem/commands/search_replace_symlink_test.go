@@ -161,7 +161,7 @@ func TestSearchAndReplaceThroughSymlinksNamesTheTargets(t *testing.T) {
 				t.Errorf("text lacks %q\n%s", want, stdout)
 			}
 		}
-		if !strings.HasPrefix(stdout, "Modified 2 files, 2 total changes") || !strings.Contains(stdout, "(1 skipped)") {
+		if !strings.HasPrefix(stdout, "Modified 2 files, 2 total changes (1 skipped)\nSymlink: ") {
 			t.Errorf("text summary wrong\n%s", stdout)
 		}
 		if strings.Contains(stdout, filepath.Join(tree, "d-dir")) {
