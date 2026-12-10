@@ -20,6 +20,8 @@ Every command takes `--help`. Run `llm-filesystem` with no arguments to see the 
 | `read-multiple-files` | Read several files in one call |
 | `extract-lines` | Pull specific lines, a range, or lines matching a pattern |
 
+A file with a NUL in its first 512 bytes is binary: `read-file`, `extract-lines` and `read-multiple-files` exit `0` with `binary: true`, empty `content`, the file's `size` and a `note` saying it is binary and how to inspect it, instead of returning its bytes rewritten as U+FFFD. Any window or line range gets the same verdict. A binary entry in `read-multiple-files` counts as a success and spends none of the size budget.
+
 **Writing**
 
 | Command | Use it for |

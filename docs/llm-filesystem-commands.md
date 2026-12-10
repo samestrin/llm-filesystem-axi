@@ -54,6 +54,8 @@ A read that starts at or past the end of the file still succeeds — the remaind
 
 `read-multiple-files` shares one budget across the files requested, allocating it in order, so the files asked for first come back whole. Anything past the budget is never opened and is counted in `skipped`; `success + failed + skipped` always accounts for every path given.
 
+A file with a NUL in its first 512 bytes is **binary, and its bytes are not returned**: as a string they come back rewritten as U+FFFD, so a caller could not tell what the file held. `read-file`, `extract-lines` and `read-multiple-files` instead exit `0` with `binary: true`, empty `content`, the file's `size` — not bytes returned — and a `note` saying the file is binary and how to inspect it (a hex dump), in TOON, JSON and text alike; the text formats print the note. The verdict is of the file's first 512 bytes whatever window or line range is asked for, so a window into a binary file is reported binary too. An empty file is text, and invalid UTF-8 with no NUL is text. A binary entry in `read-multiple-files` counts as `success`, spends none of the shared size budget and is not marked `truncated`.
+
 ### Writing Files
 
 | Command | Description | Example |
