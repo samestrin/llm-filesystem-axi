@@ -89,6 +89,8 @@ By default, a text replacement must match exactly once; an ambiguous match refus
 
 An edit or a `large-write-file` of a file with more than one hard link, or in a directory you cannot write, is written in place rather than renamed into place, so the other names see the change. The result then carries `in_place: true` and says why in `message`. With `--allowed-dirs` set, `edit-block`, `edit-blocks`, `safe-edit`, `edit-file`, `edit-multiple-blocks` and `large-write-file` refuse a hard-linked file with exit `2` and write nothing, as `write-file` does, because the other names may be outside the allowed directories; `search-and-replace` skips it. On the same machine, appends and edits to one file are serialised by the same lock.
 
+With `--allowed-dirs` set, an edit through a symlink whose target is outside the allowed directories is refused with exit `2` and writes nothing: `edit-block`, `edit-blocks`, `edit-multiple-blocks`, `safe-edit`, `edit-file` and `search-and-replace` given the link as `--path` each name the link and the target it resolves to. `search-and-replace` over a directory lists such a link under `skipped`, with the target in the reason, and leaves the target unread and unchanged. A link whose target is inside the allowed directories is edited through as before.
+
 ### Directory Operations
 
 | Command | Description | Example |

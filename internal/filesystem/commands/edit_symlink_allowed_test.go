@@ -42,16 +42,20 @@ func realPath(t *testing.T, p string) string {
 // in/l alone, so a caller could not see that the link led outside or where to.
 // The refusal now names the link and the target it resolves to, the edit exits
 // non-zero, and out/o.txt is byte-identical afterwards.
+//
+// search-and-replace given the link itself as --path is refused the same way.
 func TestEditCommandsRefuseLinkOutsideAllowedDirs(t *testing.T) {
 	cases := append(editSymlinkCases(), editSymlinkCase{"edit-multiple-blocks", func(p string) []string {
 		return multiEditArgs(p, false)
+	}}, editSymlinkCase{"search-and-replace", func(p string) []string {
+		return []string{"search-and-replace", "--path", p, "--pattern", "a", "--replacement", "x"}
 	}})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			in, link, out, _, _ := escapingLink(t)
 			stdout, stderr, code := runCLI(t, append([]string{"--allowed-dirs", in}, tc.args(link)...)...)
-			if code == -1 || code == 0 {
-				t.Fatalf("exit = %d, want a refusal\n%s%s", code, stdout, stderr)
+			if code != 2 {
+				t.Fatalf("exit = %d, want 2, a refusal\n%s%s", code, stdout, stderr)
 			}
 			assertFileContent(t, out, "a\nb\n")
 			msg := stdout + stderr
@@ -70,6 +74,8 @@ func TestEditCommandsRefuseLinkOutsideAllowedDirs(t *testing.T) {
 func TestEditCommandsEditLinkInsideAllowedDirs(t *testing.T) {
 	cases := append(editSymlinkCases(), editSymlinkCase{"edit-multiple-blocks", func(p string) []string {
 		return multiEditArgs(p, false)
+	}}, editSymlinkCase{"search-and-replace", func(p string) []string {
+		return []string{"search-and-replace", "--path", p, "--pattern", "a", "--replacement", "x"}
 	}})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
