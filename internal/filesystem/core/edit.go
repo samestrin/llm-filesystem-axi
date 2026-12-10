@@ -846,6 +846,13 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 			return nil
 		}
 
+		// A link to a regular file, in the tree or outside it, is written
+		// through, so its entry names the file that changed (epic 37 T3).
+		var target string
+		var symlink bool
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, symlink = editSymlinkTarget(filePath)
+		}
 		contentStr, newContent, inPlace, lockNote, err := modifyEditFileIfChanged(filePath, func(content string) (string, bool, error) {
 			newContent := replaceFn(content)
 			if content == newContent {
@@ -888,13 +895,15 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 		}
 		message += lockNote
 
-		results = append(results, EditResult{
+		entry := EditResult{
 			Path:    filePath,
 			Success: true,
 			Changes: changes,
 			Message: message,
 			InPlace: inPlace != "",
-		})
+		}
+		markSymlink(&entry, target, symlink)
+		results = append(results, entry)
 
 		return nil
 	}
