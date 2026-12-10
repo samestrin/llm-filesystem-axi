@@ -90,7 +90,7 @@ func CopyFile(opts CopyFileOptions) (*FileOpResult, error) {
 	}
 	var followed string
 	if isLink {
-		if followed, err = filepath.EvalSymlinks(srcPath); err != nil {
+		if followed, err = evalSymlinks(srcPath); err != nil {
 			return nil, fmt.Errorf("failed to resolve source link: %w", err)
 		}
 	}
@@ -240,6 +240,10 @@ func copyDir(src, dst string) error {
 // renamePath is os.Rename, swappable so a test can force the copy fallback a
 // cross-filesystem move takes.
 var renamePath = os.Rename
+
+// evalSymlinks is filepath.EvalSymlinks, swappable so a test can reach
+// CopyFile's resolve failure, which follows a Stat that succeeded.
+var evalSymlinks = filepath.EvalSymlinks
 
 // makeDir is os.Mkdir, swappable so a test can fail or race directory
 // creation part-way through a chain of missing parents.
