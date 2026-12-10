@@ -317,13 +317,16 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 				removeCreatedDirs(created)
 				return nil, err
 			}
-			_, dstErr := os.Lstat(dstPath)
+			// The destination root is made here rather than by copyDir, so
+			// it is claimed only when this mkdir made it: an entry another
+			// process put there is used or refused, never removed.
+			if err := makeDir(dstPath, srcInfo.Mode()); err == nil {
+				created = append([]string{dstPath}, created...)
+			} else if info, serr := os.Stat(dstPath); !errors.Is(err, fs.ErrExist) || serr != nil || !info.IsDir() {
+				removeCreatedDirs(created)
+				return nil, fmt.Errorf("failed to move directory: %w", err)
+			}
 			if err := copyDir(srcPath, dstPath); err != nil {
-				// copyDir makes the destination before it copies into it; a
-				// destination that was not there before is this call's too.
-				if os.IsNotExist(dstErr) {
-					created = append([]string{dstPath}, created...)
-				}
 				removeCreatedDirs(created)
 				return nil, fmt.Errorf("failed to move directory: %w", err)
 			}
