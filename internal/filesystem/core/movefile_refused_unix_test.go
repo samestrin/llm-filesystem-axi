@@ -105,3 +105,37 @@ func TestMoveFileFailedFileCopyLeavesNoNewParents(t *testing.T) {
 		t.Errorf("source gone after a failed move: %v", err)
 	}
 }
+
+// Epic 36 T2: mkdirAllTracked reports exactly the directories it made, deepest
+// first, which is the order removeCreatedDirs needs to empty them; a directory
+// that was already there is never in the list, so it is never removed.
+func TestMkdirAllTrackedReportsOnlyWhatItCreated(t *testing.T) {
+	root := t.TempDir()
+	deep := filepath.Join(root, "a", "b", "c")
+	created, err := mkdirAllTracked(deep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{deep, filepath.Join(root, "a", "b"), filepath.Join(root, "a")}
+	if len(created) != len(want) {
+		t.Fatalf("created %v, want %v", created, want)
+	}
+	for i := range want {
+		if created[i] != want[i] {
+			t.Errorf("created[%d] = %s, want %s", i, created[i], want[i])
+		}
+	}
+	again, err := mkdirAllTracked(deep)
+	if err != nil || len(again) != 0 {
+		t.Errorf("second call created %v (err %v); every directory already existed", again, err)
+	}
+
+	// A path under a regular file cannot be made; nothing is reported created.
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := mkdirAllTracked(filepath.Join(file, "x", "y")); err == nil || len(created) != 0 {
+		t.Errorf("under a regular file: created %v, err %v; want an error and nothing created", created, err)
+	}
+}
