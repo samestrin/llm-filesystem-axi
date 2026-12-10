@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -633,29 +632,15 @@ func isBinaryFile(path string) (bool, error) {
 		return true, nil
 	}
 
-	// Quick check of file content (first 512 bytes)
-	file, err := openRegularFile(path)
+	// The content check is the one the reads use (isBinaryContent), so read and
+	// search agree on what binary content is (epic 35 T1).
+	head, err := readSniff(path)
 	if err != nil {
 		return false, err
 	}
-	defer file.Close()
-
-	buf := make([]byte, 512)
-	n, err := file.Read(buf)
-	if err != nil && err != io.EOF {
-		return false, err
-	}
 	// An empty file has nothing to match.
-	if n == 0 {
+	if len(head) == 0 {
 		return true, nil
 	}
-
-	// Check for null bytes (common in binary files)
-	for i := 0; i < n; i++ {
-		if buf[i] == 0 {
-			return true, nil
-		}
-	}
-
-	return false, nil
+	return hasBinaryContent(head), nil
 }

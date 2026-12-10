@@ -17,7 +17,7 @@ import (
 // named .dat and an empty file are text to a read but still skipped by a search.
 func TestBinaryContentVerdictIsSharedByReadAndSearch(t *testing.T) {
 	random := make([]byte, 3000)
-	rand.New(rand.NewSource(35)).Read(random)
+	rand.New(rand.NewSource(4)).Read(random)
 	if bytes.IndexByte(random[:512], 0) < 0 {
 		t.Fatal("fixture: the random bytes hold no NUL in the first 512 bytes")
 	}
