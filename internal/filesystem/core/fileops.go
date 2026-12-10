@@ -311,12 +311,20 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 			if err := copyDir(srcPath, dstPath); err != nil {
 				return nil, fmt.Errorf("failed to move directory: %w", err)
 			}
-			os.RemoveAll(srcPath)
+			// RemoveAll empties what it can before it fails, so all that can
+			// be promised is that what remains of the source is still there.
+			if err := os.RemoveAll(srcPath); err != nil {
+				return nil, fmt.Errorf("move incomplete: %s holds a complete copy of the directory, but the source could not be fully removed and what remains of it is still at %s, so both exist: %w", dstPath, srcPath, err)
+			}
 		} else {
 			if err := copyFile(srcPath, dstPath); err != nil {
 				return nil, fmt.Errorf("failed to move file: %w", err)
 			}
-			os.Remove(srcPath)
+			// The copy is kept: the data is safe in both places, and deleting
+			// one of them is the caller's decision, not this call's.
+			if err := os.Remove(srcPath); err != nil {
+				return nil, fmt.Errorf("move incomplete: %s holds a complete copy, but the source could not be removed, so the source is still in place at %s and both exist: %w", dstPath, srcPath, err)
+			}
 		}
 	}
 
