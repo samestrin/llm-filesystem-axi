@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Writes, copies, moves and deletes say when the path was a symlink.** `write-file`, `copy-file`, `move-file` and `delete-file` (and `batch-file-operations`) report `symlink: true` plus what happened to the target — `target_written`, `source_symlink`/`followed`, `relative_target_may_break`, or `target_untouched`/`dangling` — without changing what they do to a link. See `docs/llm-filesystem-commands.md` for the full behaviour of each.
 - **`docs/demo/render.sh` renders the demo GIF, and refuses to render without JetBrains Mono.** VHS falls back to a serif font with no error when the font is missing, which is how a demo GIF shipped with the wrong font. The script checks `vhs`, `ttyd`, `ffmpeg` and the font before building the binary the tape runs and rendering from the repository root; the release checklist and the demo README now say to run it instead of `vhs` directly.
 
 ### Changed

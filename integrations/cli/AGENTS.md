@@ -97,9 +97,11 @@ Search totals are exact: `--max-results` caps the list, not the count. Use `--ma
 |---|---|
 | `setup` | Register this tool with Claude Code, Codex and OpenCode in the working directory: SessionStart hooks, an OpenCode plugin and the skill, with `--dry-run` to preview |
 
-## Two behaviours that will surprise you
+## Behaviours that will surprise you
 
 **Large reads truncate. They do not fail.** A file over the size budget comes back as a leading *prefix*, with `truncated`, `total_size` and `next_offset`, at exit 0. Resume with `--start-offset <next_offset>`. Do not treat a truncated read as the whole file, and do not avoid the tool because a file is large — reading in windows is bounded whatever the size.
+
+**The mutating commands say when the path was a symlink.** Writes go through a final symlink into its target and report `symlink: true` with `target_written` — the file the bytes actually landed in, including a dangling link's created target. `copy-file` copies the target's content, not the link, and says `source_symlink` and `followed`; a dangling source stays refused and the error names the dead target. `move-file` moves the link itself, keeping its text, and warns `relative_target_may_break` when a relative link changes directory. `delete-file` removes only the link and says whether its target survived (`target_untouched`) or never existed (`dangling`); batch delete entries report the same.
 
 **Destructive operations need `--confirm`.** `delete-file` requires it, and so do `move-file` and `copy-file` when the destination already exists, `compress-files` when `--output` already exists, `sync-directories` when it would replace a file in the destination, and any `batch-file-operations` entry that destroys something: a delete, or a move or copy onto a path that already exists. Without it nothing is touched and the command exits `2`. `delete-file` never removes the filesystem root, HOME or the working directory, and a directory is never copied into itself. Deleting a path that is already gone exits `0` with `deleted: false`; a missing parent directory is still an error.
 
