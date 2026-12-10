@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Edits through a symlink name the file they changed.** `edit-block`, `edit-blocks`, `edit-multiple-blocks`, `safe-edit` and `edit-file` report `symlink: true` and `target_written` — the resolved path the edit landed in — in TOON, JSON and text, and `search-and-replace` marks each such file in its results the same way. `safe-edit --backup` and `edit-multiple-blocks --backup` say that their backup sits beside the link, not beside its target. The edit itself is unchanged: the target changes, the link is kept, and a dangling link stays an error.
 - **Writes, copies, moves and deletes say when the path was a symlink.** `write-file`, `copy-file`, `move-file` and `delete-file` (and `batch-file-operations`) report `symlink: true` plus what happened to the target — `target_written`, `source_symlink`/`followed`, `relative_target_may_break`, or `target_untouched`/`dangling` — without changing what they do to a link. See `docs/llm-filesystem-commands.md` for the full behaviour of each.
 - **`docs/demo/render.sh` renders the demo GIF, and refuses to render without JetBrains Mono.** VHS falls back to a serif font with no error when the font is missing, which is how a demo GIF shipped with the wrong font. The script checks `vhs`, `ttyd`, `ffmpeg` and the font before building the binary the tape runs and rendering from the repository root; the release checklist and the demo README now say to run it instead of `vhs` directly.
 
