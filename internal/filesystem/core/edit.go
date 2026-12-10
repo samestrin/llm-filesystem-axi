@@ -348,6 +348,25 @@ func editSymlinkTarget(path string) (target string, symlink bool) {
 	return target, symlink
 }
 
+// refuseLinkOutside refuses an edit through a final symlink whose target,
+// resolved as a write resolves it, is outside the allowed dirs. The check on
+// the link's own path refused it too, but named only the link, so a caller
+// could not see that it led outside or where (epic 37 T4). shown is the path as
+// the caller gave it. A link that cannot be resolved is left to ValidatePath.
+func refuseLinkOutside(path, shown string, allowedDirs []string) error {
+	if len(allowedDirs) == 0 {
+		return nil
+	}
+	target, symlink, err := resolveWriteSymlink(path)
+	if err != nil || !symlink {
+		return nil
+	}
+	if ValidatePath(target, allowedDirs) != nil {
+		return usageErrorf("symlink %q resolves to %q, which is outside the allowed directories", shown, target)
+	}
+	return nil
+}
+
 // markSymlink records on result that the edit went through a link to target.
 func markSymlink(result *EditResult, target string, symlink bool) {
 	if symlink {
@@ -380,6 +399,9 @@ func EditBlock(opts EditBlockOptions) (*EditResult, error) {
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 
+	if err := refuseLinkOutside(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+		return nil, err
+	}
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
@@ -446,6 +468,9 @@ func EditBlocks(opts EditBlocksOptions) (*EditResult, error) {
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 
+	if err := refuseLinkOutside(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+		return nil, err
+	}
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
@@ -551,6 +576,9 @@ func SafeEdit(opts SafeEditOptions) (*EditResult, error) {
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 
+	if err := refuseLinkOutside(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+		return nil, err
+	}
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
@@ -658,6 +686,9 @@ func EditFile(opts EditFileOptions) (*EditResult, error) {
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 
+	if err := refuseLinkOutside(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+		return nil, err
+	}
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
@@ -767,6 +798,9 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 
+	if err := refuseLinkOutside(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+		return nil, err
+	}
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
@@ -833,6 +867,17 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 				skipped = append(skipped, SkippedFile{Path: filePath, Reason: reason})
 			}
 			return nil
+		}
+
+		// A link whose target is outside the allowed directories is listed and
+		// left alone, before the target is opened: the root passing the check
+		// says nothing about where a link below it leads (epic 37 T4).
+		if info.Mode()&os.ModeSymlink != 0 {
+			if err := refuseLinkOutside(filePath, filePath, opts.AllowedDirs); err != nil {
+				reason := strings.TrimPrefix(skipReason(err), fmt.Sprintf("symlink %q ", filePath))
+				skipped = append(skipped, SkippedFile{Path: filePath, Reason: reason})
+				return nil
+			}
 		}
 
 		// A binary file is a silent policy skip; a file it cannot open or read
@@ -996,6 +1041,9 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 
+	if err := refuseLinkOutside(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+		return nil, err
+	}
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
