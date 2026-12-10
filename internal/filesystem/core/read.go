@@ -68,10 +68,16 @@ type ReadFileOptions struct {
 // offset) or TotalLines (line start) gives the file's real extent, so the agent
 // can tell the two apart and re-aim without another round trip. Both are absent
 // on any read that starts inside the file.
+//
+// Binary marks a file with a NUL in its first 512 bytes. Its bytes are not
+// returned, since as a string they come back rewritten as U+FFFD; Content is
+// empty, Size is the file's size rather than bytes returned, and Note says how
+// to inspect it (epic 35 T2). Absent on every text read.
 type ReadFileResult struct {
 	Path       string `json:"path"`
 	Content    string `json:"content"`
 	Size       int64  `json:"size"`
+	Binary     bool   `json:"binary,omitempty"`
 	Lines      int    `json:"lines,omitempty"`
 	Truncated  bool   `json:"truncated,omitempty"`
 	TotalSize  int64  `json:"total_size,omitempty"`
@@ -119,6 +125,21 @@ func ReadFile(opts ReadFileOptions) (*ReadFileResult, error) {
 
 	if info.IsDir() {
 		return nil, fmt.Errorf("path is a directory, not a file")
+	}
+
+	// The verdict is of the file's first 512 bytes whatever window was asked
+	// for, so a window into a binary file is reported binary too (epic 35 T2).
+	binary, err := isBinaryRegular(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open file: %w", err)
+	}
+	if binary {
+		return &ReadFileResult{
+			Path:   path,
+			Size:   info.Size(),
+			Binary: true,
+			Note:   binaryNote(path),
+		}, nil
 	}
 
 	// Determine max size limit (0 = use default, -1 = no limit, >0 = custom)
@@ -341,13 +362,39 @@ func readSniff(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer file.Close()
+	return readHead(file)
+}
 
+// readHead returns up to binarySniffSize bytes from r.
+func readHead(r io.Reader) ([]byte, error) {
 	buf := make([]byte, binarySniffSize)
-	n, err := file.Read(buf)
-	if err != nil && err != io.EOF {
+	n, err := io.ReadFull(r, buf)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return nil, err
 	}
 	return buf[:n], nil
+}
+
+// isBinaryRegular is isBinaryContent for the reads: opened through
+// openRegularPath, so a FIFO or socket is refused with its path named, as the
+// read itself would refuse it.
+func isBinaryRegular(path string) (bool, error) {
+	file, err := openRegularPath(path)
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	head, err := readHead(file)
+	if err != nil {
+		return false, err
+	}
+	return hasBinaryContent(head), nil
+}
+
+// binaryNote is what read-file and extract-lines say in place of a binary
+// file's content: that it is binary, and how to look at it instead.
+func binaryNote(path string) string {
+	return "binary file: content not returned. Inspect it with a hex dump: xxd " + path + " | head"
 }
 
 // isBinaryContent reports whether path holds binary content: a NUL in its first
@@ -683,10 +730,15 @@ type ExtractLinesOptions struct {
 // last line: with Note when nothing requested exists, alone when a range was
 // clipped. Both are absent whenever every requested line exists, and for a
 // pattern search, whose empty answer is not a past-the-end one.
+//
+// Binary, Size and Note mark a binary file, whose lines are not returned, as
+// ReadFileResult does (epic 35 T2). Size is set only then.
 type ExtractLinesResult struct {
 	Path       string `json:"path"`
 	Content    string `json:"content"`
 	Lines      int    `json:"lines"`
+	Size       int64  `json:"size,omitempty"`
+	Binary     bool   `json:"binary,omitempty"`
 	TotalLines int    `json:"total_lines,omitempty"`
 	Note       string `json:"note,omitempty"`
 }
@@ -748,6 +800,28 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 		return nil, fmt.Errorf("failed to open file: %w", err)
 	}
 	defer file.Close()
+
+	// The verdict is of the first 512 bytes whatever lines were asked for, so
+	// a range into a binary file is reported binary too (epic 35 T2).
+	head, err := readHead(file)
+	if err != nil {
+		return nil, fmt.Errorf("error reading file: %w", err)
+	}
+	if hasBinaryContent(head) {
+		info, err := file.Stat()
+		if err != nil {
+			return nil, fmt.Errorf("failed to stat file: %w", err)
+		}
+		return &ExtractLinesResult{
+			Path:   path,
+			Size:   info.Size(),
+			Binary: true,
+			Note:   binaryNote(path),
+		}, nil
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("failed to seek: %w", err)
+	}
 
 	var result strings.Builder
 	scanner := bufio.NewScanner(file)
