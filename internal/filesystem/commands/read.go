@@ -181,6 +181,10 @@ func readMultipleFilesCmd() *cobra.Command {
 				for _, f := range result.Files {
 					if f.Error != "" {
 						sb.WriteString(fmt.Sprintf("\n--- %s (ERROR: %s) ---\n", f.Path, f.Error))
+					} else if f.Binary {
+						// No content to print; the note says so, as in read-file.
+						sb.WriteString(fmt.Sprintf("\n--- %s (%d bytes, binary) ---\n%s\n",
+							f.Path, f.Size, f.Note))
 					} else {
 						sb.WriteString(fmt.Sprintf("\n--- %s (%d bytes, %d lines) ---\n%s",
 							f.Path, f.Size, f.Lines, f.Content))
