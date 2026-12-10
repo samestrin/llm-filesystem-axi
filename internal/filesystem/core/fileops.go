@@ -241,6 +241,10 @@ func copyDir(src, dst string) error {
 // cross-filesystem move takes.
 var renamePath = os.Rename
 
+// makeDir is os.Mkdir, swappable so a test can fail or race directory
+// creation part-way through a chain of missing parents.
+var makeDir = os.Mkdir
+
 // MoveFileOptions contains input parameters for MoveFile
 type MoveFileOptions struct {
 	Source      string

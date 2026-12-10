@@ -5,6 +5,7 @@ package core
 import (
 	"errors"
 	"os"
+	"syscall"
 	"path/filepath"
 	"testing"
 )
@@ -137,5 +138,119 @@ func TestMkdirAllTrackedReportsOnlyWhatItCreated(t *testing.T) {
 	}
 	if created, err := mkdirAllTracked(filepath.Join(file, "x", "y")); err == nil || len(created) != 0 {
 		t.Errorf("under a regular file: created %v, err %v; want an error and nothing created", created, err)
+	}
+}
+
+// failMkdirAfter makes the nth directory creation in mkdirAllTracked fail, so
+// a test can stop it part-way through a chain of missing parents.
+func failMkdirAfter(t *testing.T, n int) {
+	t.Helper()
+	orig := makeDir
+	calls := 0
+	makeDir = func(name string, perm os.FileMode) error {
+		calls++
+		if calls > n {
+			return syscall.EACCES
+		}
+		return orig(name, perm)
+	}
+	t.Cleanup(func() { makeDir = orig })
+}
+
+// Epic 36 T2 (review): a move whose parent creation fails part-way removes the
+// parents it did make before reporting the failure.
+func TestMoveFileFailedParentCreationLeavesNoNewParents(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "a.txt")
+	if err := os.WriteFile(src, []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first := filepath.Join(t.TempDir(), "one")
+	dst := filepath.Join(first, "two", "a.txt")
+	failMkdirAfter(t, 1)
+
+	if _, err := MoveFile(MoveFileOptions{Source: src, Destination: dst}); err == nil {
+		t.Fatal("MoveFile succeeded with its destination directory uncreatable")
+	}
+	if _, err := os.Lstat(first); !os.IsNotExist(err) {
+		t.Errorf("%s exists after a failed move (Lstat err %v)", first, err)
+	}
+	if _, err := os.Lstat(src); err != nil {
+		t.Errorf("source gone after a failed move: %v", err)
+	}
+}
+
+// Epic 36 T2 (review): the directory branch cleans up when copyDir itself
+// fails, not only when checkTreeRegular refuses. An unreadable source
+// directory passes the regular-file check, then copyDir makes the destination
+// directory and fails to list the source: that empty destination and the
+// parents above it were all made by this call and must go.
+func TestMoveFileFailedDirCopyLeavesNoNewParents(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-300 directory")
+	}
+	src := filepath.Join(t.TempDir(), "tree")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(src, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(src, 0o755) })
+	first := filepath.Join(t.TempDir(), "one")
+	dst := filepath.Join(first, "two", "tree")
+	forceCopyFallback(t)
+
+	if _, err := MoveFile(MoveFileOptions{Source: src, Destination: dst}); err == nil {
+		t.Fatal("MoveFile succeeded copying an unreadable directory")
+	}
+	if _, err := os.Lstat(first); !os.IsNotExist(err) {
+		t.Errorf("%s exists after a failed move (Lstat err %v)", first, err)
+	}
+	if _, err := os.Lstat(src); err != nil {
+		t.Errorf("source gone after a failed move: %v", err)
+	}
+}
+
+// Epic 36 T2 (review): a directory another process makes between the check and
+// the mkdir is not this call's, so it is never reported created and never
+// removed, even when the creation then fails.
+func TestMkdirAllTrackedNeverClaimsAForeignPath(t *testing.T) {
+	root := t.TempDir()
+	foreignDir := filepath.Join(root, "a")
+	orig := makeDir
+	makeDir = func(name string, perm os.FileMode) error {
+		if name == foreignDir {
+			os.Mkdir(name, perm) // another process wins the race
+			return syscall.EEXIST
+		}
+		return orig(name, perm)
+	}
+	t.Cleanup(func() { makeDir = orig })
+
+	created, err := mkdirAllTracked(filepath.Join(foreignDir, "b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(created) != 1 || created[0] != filepath.Join(foreignDir, "b") {
+		t.Errorf("created %v, want only %s; %s was made by someone else", created, filepath.Join(foreignDir, "b"), foreignDir)
+	}
+
+	// A regular file put where a directory was expected fails the creation;
+	// it is not reported created, so cleanup cannot delete it.
+	foreignFile := filepath.Join(root, "f")
+	makeDir = func(name string, perm os.FileMode) error {
+		if name == foreignFile {
+			os.WriteFile(name, nil, 0o644)
+			return syscall.EEXIST
+		}
+		return orig(name, perm)
+	}
+	created, err = mkdirAllTracked(filepath.Join(foreignFile, "x"))
+	if err == nil || len(created) != 0 {
+		t.Errorf("created %v, err %v; want an error and nothing claimed", created, err)
+	}
+	removeCreatedDirs(created)
+	if _, err := os.Lstat(foreignFile); err != nil {
+		t.Errorf("foreign file %s removed: %v", foreignFile, err)
 	}
 }
