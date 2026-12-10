@@ -5,8 +5,8 @@ package core
 import (
 	"errors"
 	"os"
-	"syscall"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 

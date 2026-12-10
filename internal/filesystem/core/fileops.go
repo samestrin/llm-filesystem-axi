@@ -295,7 +295,7 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 	}
 
 	// Create destination directory if needed. A move that then fails or is
-	// refused removes the directories made here, so it leaves nothing behind.
+	// refused removes the directories made here that are still empty.
 	created, err := mkdirAllTracked(filepath.Dir(dstPath))
 	if err != nil {
 		removeCreatedDirs(created)
@@ -317,7 +317,13 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 				removeCreatedDirs(created)
 				return nil, err
 			}
+			_, dstErr := os.Lstat(dstPath)
 			if err := copyDir(srcPath, dstPath); err != nil {
+				// copyDir makes the destination before it copies into it; a
+				// destination that was not there before is this call's too.
+				if os.IsNotExist(dstErr) {
+					created = append([]string{dstPath}, created...)
+				}
 				removeCreatedDirs(created)
 				return nil, fmt.Errorf("failed to move directory: %w", err)
 			}
@@ -353,8 +359,10 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 }
 
 // mkdirAllTracked is os.MkdirAll that returns the directories it created,
-// deepest first, so a caller that then fails can remove exactly those. On error
-// it returns the ones made before the failure.
+// deepest first, so a caller that then fails can remove exactly those. Each
+// missing component is made with its own mkdir and recorded only when that
+// mkdir succeeds, so a path another process made meanwhile is never claimed.
+// On error it returns the ones made before the failure.
 func mkdirAllTracked(dir string) ([]string, error) {
 	var missing []string
 	for d := dir; ; d = filepath.Dir(d) {
@@ -366,14 +374,28 @@ func mkdirAllTracked(dir string) ([]string, error) {
 			break
 		}
 	}
-	err := os.MkdirAll(dir, 0755)
 	var created []string
-	for _, d := range missing {
-		if _, serr := os.Lstat(d); serr == nil {
-			created = append(created, d)
+	for i := len(missing) - 1; i >= 0; i-- {
+		d := missing[i]
+		if err := makeDir(d, 0755); err != nil {
+			// Made by someone else since the Lstat: usable, but not ours.
+			if info, serr := os.Stat(d); errors.Is(err, fs.ErrExist) && serr == nil && info.IsDir() {
+				continue
+			}
+			return created, err
 		}
+		created = append([]string{d}, created...)
 	}
-	return created, err
+	// An existing component that is not a directory (or the path under one)
+	// stops the walk above without an error; report it as MkdirAll does.
+	info, err := os.Stat(dir)
+	if err != nil {
+		return created, err
+	}
+	if !info.IsDir() {
+		return created, &fs.PathError{Op: "mkdir", Path: dir, Err: errors.New("not a directory")}
+	}
+	return created, nil
 }
 
 // removeCreatedDirs removes the directories mkdirAllTracked made, deepest
