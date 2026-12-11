@@ -95,3 +95,35 @@ func TestReadWindowWithoutInvalidUTF8IsNotLossy(t *testing.T) {
 		}
 	}
 }
+
+// Epic 38 T2: read-multiple-files names its lossy entries in a lossy total
+// beside success and failed, which stays a count of entries read. Without it a
+// caller checking failed == 0 had no sign that some content was rewritten.
+func TestReadMultipleFilesSaysHowManyAreLossy(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.txt")
+	good := filepath.Join(dir, "good.txt")
+	mustWrite(t, bad, "\xff\xfeabc\n")
+	mustWrite(t, good, "abc\n")
+	paths := bad + "," + good + "," + filepath.Join(dir, "missing.txt")
+
+	jout, _, _ := runCLI(t, "--format", "json", "read-multiple-files", "--paths", paths)
+	var doc struct {
+		Success, Failed, Lossy int
+		Files                  []map[string]any
+	}
+	if err := json.Unmarshal([]byte(jout), &doc); err != nil {
+		t.Fatalf("not one JSON document: %v\n%s", err, jout)
+	}
+	if doc.Success != 2 || doc.Failed != 1 || doc.Lossy != 1 {
+		t.Errorf("success=%d failed=%d lossy=%d, want 2 1 1\n%s", doc.Success, doc.Failed, doc.Lossy, jout)
+	}
+	if len(doc.Files) != 3 || doc.Files[0]["lossy"] != true || doc.Files[0]["replaced"] != 2.0 || doc.Files[1]["lossy"] != nil {
+		t.Errorf("entries = %v, want the first lossy with 2 replaced and the second not lossy", doc.Files)
+	}
+
+	tout, _, _ := runCLI(t, "--format", "toon", "read-multiple-files", "--paths", paths)
+	if !strings.Contains(tout, "\nlossy: 1\n") {
+		t.Errorf("toon output lacks the total lossy: 1:\n%s", tout)
+	}
+}
