@@ -86,8 +86,12 @@ func listDirectoryText(result *core.ListDirectoryResult) string {
 	sb.WriteString(fmt.Sprintf("Directory: %s (%d entries)%s\n\n", result.Path, result.Total, skippedNote(result.Skipped)))
 	for _, e := range result.Items {
 		typeIndicator := " "
-		if e.IsDir {
+		switch {
+		case e.IsDir:
 			typeIndicator = "/"
+		case e.Type == "pipe", e.Type == "socket", e.Type == "device":
+			// Text printed no kind, so a pipe read as a file (epic 39 T2).
+			typeIndicator = " [" + e.Type + "]"
 		}
 		sb.WriteString(fmt.Sprintf("%s%s  %d  %s\n",
 			e.Name, typeIndicator, e.Size, e.Modified))
