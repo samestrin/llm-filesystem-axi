@@ -15,7 +15,7 @@ import (
 type DirectoryEntry struct {
 	Name         string `json:"name"`
 	Path         string `json:"path"`
-	Type         string `json:"type"` // "file", "directory" or "symlink"
+	Type         string `json:"type"` // "file", "directory", "symlink", "pipe", "socket" or "device"
 	IsDir        bool   `json:"is_dir"`
 	Size         int64  `json:"size"`
 	SizeReadable string `json:"size_readable"`
@@ -134,11 +134,20 @@ func ListDirectory(opts ListDirectoryOptions) (*ListDirectoryResult, error) {
 
 		// Info is an lstat, so a link, live or dangling, is neither a
 		// directory nor a file: it was listed as a file (epic 28 T1).
+		// A FIFO, socket or device was listed as a file too, though a write
+		// to a FIFO blocks (epic 39 T2).
 		entryType := "file"
-		if info.Mode()&os.ModeSymlink != 0 {
+		switch mode := info.Mode(); {
+		case mode&os.ModeSymlink != 0:
 			entryType = "symlink"
-		} else if info.IsDir() {
+		case info.IsDir():
 			entryType = "directory"
+		case mode&os.ModeNamedPipe != 0:
+			entryType = "pipe"
+		case mode&os.ModeSocket != 0:
+			entryType = "socket"
+		case mode&os.ModeDevice != 0:
+			entryType = "device"
 		}
 
 		// Get extension and MIME type for files
