@@ -416,3 +416,120 @@ func TestLossyStatementGuardFlagsMissingStatement(t *testing.T) {
 		t.Errorf("the full statement was flagged: %v", p)
 	}
 }
+
+// writeRefusalAnchor opens the statement of how the write commands refuse a
+// non-regular destination (epic 39 T1).
+const writeRefusalAnchor = "`large-write-file` refuse a destination"
+
+// writeRefusalProblems returns one message per part of the write-refusal
+// statement missing from the line that carries the anchor, one message if no
+// line does, and one if the line still claims write-file blocks on a FIFO.
+func writeRefusalProblems(body string) []string {
+	line := ""
+	for _, l := range strings.Split(body, "\n") {
+		if strings.Contains(l, writeRefusalAnchor) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		return []string{"no line carries the write-refusal statement (looking for: " + writeRefusalAnchor + ")"}
+	}
+	var out []string
+	for _, want := range []string{
+		"`write-file`", "`write-multiple-files`", "`large-write-file`",
+		"not a regular file", "exit `1`",
+	} {
+		if !strings.Contains(line, want) {
+			out = append(out, "the statement is missing "+want)
+		}
+	}
+	if strings.Contains(line, "still blocks") {
+		out = append(out, "the statement still says a write command blocks on a FIFO")
+	}
+	return out
+}
+
+// listDirectoryKindsAnchor opens the statement of how list-directory types a
+// FIFO, socket or device (epic 39 T2).
+const listDirectoryKindsAnchor = "`list-directory` types"
+
+// listDirectoryKindsProblems returns one message per part of the
+// list-directory kinds statement missing from the line that carries the
+// anchor, or one message if no line does.
+func listDirectoryKindsProblems(body string) []string {
+	line := ""
+	for _, l := range strings.Split(body, "\n") {
+		if strings.Contains(l, listDirectoryKindsAnchor) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		return []string{"no line carries the list-directory kinds statement (looking for: " + listDirectoryKindsAnchor + ")"}
+	}
+	var out []string
+	for _, want := range []string{"`pipe`", "`socket`", "`device`", "`type`"} {
+		if !strings.Contains(line, want) {
+			out = append(out, "the statement is missing "+want)
+		}
+	}
+	return out
+}
+
+// Defends epic 39 T3: all three agent-facing docs say the write commands
+// refuse a destination that is not a regular file, and that list-directory
+// types a FIFO, socket or device by its kind. Without this guard the
+// statements could rot away and an agent would again expect a write to hang
+// on a FIFO, or read a listed pipe as a file.
+func TestDocsStateWriteRefusalAndListDirectoryKinds(t *testing.T) {
+	for _, path := range []string{
+		"../../../docs/llm-filesystem-commands.md",
+		"../../../integrations/cli/AGENTS.md",
+		"../../../README.md",
+	} {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading %s: %v", path, err)
+		}
+		for _, msg := range writeRefusalProblems(string(body)) {
+			t.Errorf("%s: %s", path, msg)
+		}
+		for _, msg := range listDirectoryKindsProblems(string(body)) {
+			t.Errorf("%s: %s", path, msg)
+		}
+	}
+}
+
+// Proves both guards can fail: a body without either statement is flagged, a
+// statement naming only some commands or kinds is flagged for each missing
+// part, and the full statements pass.
+func TestWriteRefusalAndKindsGuardsFlagMissingStatement(t *testing.T) {
+	if p := writeRefusalProblems("nothing here."); len(p) != 1 {
+		t.Errorf("a body without the statement produced %v, want the missing-statement finding", p)
+	}
+	half := writeRefusalAnchor + " that is not a regular file."
+	if p := writeRefusalProblems(half); len(p) != 3 {
+		t.Errorf("the half statement produced %v, want the three missing findings", p)
+	}
+	stale := writeRefusalAnchor + " that is not a regular file, exit `1`; `write-file` still blocks on a FIFO."
+	if p := writeRefusalProblems(stale); len(p) != 2 {
+		t.Errorf("the stale statement produced %v, want the exit-code and still-blocks findings", p)
+	}
+	full := "`write-file`, `write-multiple-files` and " + writeRefusalAnchor + " that exists and is not a regular file with `not a regular file: <path>`, exit `1`."
+	if p := writeRefusalProblems(full); len(p) != 0 {
+		t.Errorf("the full statement was flagged: %v", p)
+	}
+
+	if p := listDirectoryKindsProblems("nothing here."); len(p) != 1 {
+		t.Errorf("a body without the statement produced %v, want the missing-statement finding", p)
+	}
+	halfKinds := listDirectoryKindsAnchor + " a FIFO as `pipe`."
+	if p := listDirectoryKindsProblems(halfKinds); len(p) != 3 {
+		t.Errorf("the half statement produced %v, want the three missing findings", p)
+	}
+	fullKinds := listDirectoryKindsAnchor + " a FIFO, socket or device as `pipe`, `socket` or `device` in the `type` field."
+	if p := listDirectoryKindsProblems(fullKinds); len(p) != 0 {
+		t.Errorf("the full statement was flagged: %v", p)
+	}
+}
