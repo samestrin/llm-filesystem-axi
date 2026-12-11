@@ -73,11 +73,18 @@ type ReadFileOptions struct {
 // returned, since as a string they come back rewritten as U+FFFD; Content is
 // empty, Size is the file's size rather than bytes returned, and Note says how
 // to inspect it (epic 35 T2). Absent on every text read.
+//
+// Lossy marks content holding invalid UTF-8, which Content carries raw but the
+// JSON and TOON encoders rewrite as one U+FFFD per invalid byte. Replaced is
+// that count, and Note says where the first one is (epic 38 T1). Both are
+// absent when the content is valid UTF-8, so such output is unchanged.
 type ReadFileResult struct {
 	Path       string `json:"path"`
 	Content    string `json:"content"`
 	Size       int64  `json:"size"`
 	Binary     bool   `json:"binary,omitempty"`
+	Lossy      bool   `json:"lossy,omitempty"`
+	Replaced   int    `json:"replaced,omitempty"`
 	Lines      int    `json:"lines,omitempty"`
 	Truncated  bool   `json:"truncated,omitempty"`
 	TotalSize  int64  `json:"total_size,omitempty"`
@@ -244,7 +251,154 @@ func ReadFile(opts ReadFileOptions) (*ReadFileResult, error) {
 		res.Note = fmt.Sprintf("line %d is past the end: the file has %s", opts.LineStart, countOf(scanned, "line"))
 	}
 
+	// Counted on the content actually returned, after every cut above, so a
+	// window that leaves the bad bytes out is not marked (epic 38 T1). A
+	// past-the-end read returns nothing, so it never reaches here with a note.
+	if n, first := invalidUTF8(content); n > 0 {
+		res.Lossy = true
+		res.Replaced = n
+		var where string
+		var cuts []string
+		if lineRangeRead {
+			// The line scanner tracks no byte offsets; its locator is the line.
+			where = fmt.Sprintf("on line %d", max(opts.LineStart, 1)+strings.Count(content[:first], "\n"))
+		} else {
+			start := int64(opts.StartOffset)
+			where = fmt.Sprintf("at byte offset %d", start+int64(first))
+			cuts = windowCuts(path, start, content)
+		}
+		res.Note = lossyNote(n, where, cuts)
+	}
+
 	return res, nil
+}
+
+// invalidUTF8 counts the bytes of s that the JSON and TOON encoders replace
+// with U+FFFD, and returns the index of the first, or -1. It decodes as
+// encoding/json does, so a lone byte of a truncated sequence counts once each
+// and a literal U+FFFD in the file, which is valid UTF-8, counts not at all.
+func invalidUTF8(s string) (count, first int) {
+	first = -1
+	if utf8.ValidString(s) {
+		return 0, first
+	}
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			if first < 0 {
+				first = i
+			}
+			count++
+		}
+		i += size
+	}
+	return count, first
+}
+
+// windowCuts says where a byte window of path, starting at start and holding
+// content, cut through a character that is valid in the file: at its start,
+// its end, both, or neither. Those bytes are invalid only because of where the
+// window stopped, and the note says so; the window itself is not moved, so
+// next_offset still resumes on the next byte.
+//
+// A file that cannot be reopened here yields no cuts. The bytes are still
+// counted and reported lossy; only the reason is lost.
+func windowCuts(path string, start int64, content string) []string {
+	file, err := openRegularPath(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+
+	// The file's bytes either side of the window, so a character that spans
+	// an edge is decoded whole. A window can lie wholly inside one character,
+	// so the character found at the start may cross the end as well.
+	end := start + int64(len(content))
+	pre := make([]byte, min(start, utf8.UTFMax-1))
+	if n, _ := file.ReadAt(pre, start-int64(len(pre))); n < len(pre) {
+		pre = pre[len(pre)-n:]
+	}
+	post := make([]byte, utf8.UTFMax-1)
+	n, _ := file.ReadAt(post, end)
+	post = post[:n]
+
+	var startCut, endCut bool
+	// The window starts on a continuation byte: look back for the lead byte of
+	// a character that covers it.
+	if len(pre) > 0 && content != "" && !utf8.RuneStart(content[0]) {
+		for j := 1; j <= len(pre); j++ {
+			if utf8.RuneStart(pre[len(pre)-j]) {
+				size := validRuneLen(string(pre[len(pre)-j:]) + content + string(post))
+				startCut = size > j
+				endCut = size > j+len(content)
+				break
+			}
+		}
+	}
+	// The window ends on an incomplete character: walk back over continuation
+	// bytes to its lead and look ahead for the bytes that complete it. Nothing
+	// ahead means the file itself ends there. A lead found only before the
+	// window was the start check's to judge.
+	if !endCut {
+		for j := 1; j <= min(len(content), utf8.UTFMax-1); j++ {
+			tail := content[len(content)-j:]
+			if !utf8.RuneStart(tail[0]) {
+				continue
+			}
+			if !utf8.FullRuneInString(tail) {
+				endCut = validRuneLen(tail+string(post)) > j
+			}
+			break
+		}
+	}
+
+	var cuts []string
+	if startCut {
+		cuts = append(cuts, fmt.Sprintf("its start, byte offset %d", start))
+	}
+	if endCut {
+		cuts = append(cuts, fmt.Sprintf("its end, byte offset %d", end))
+	}
+	return cuts
+}
+
+// validRuneLen is the length of the valid character at the start of s, or 0.
+func validRuneLen(s string) int {
+	r, size := utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError && size <= 1 {
+		return 0
+	}
+	return size
+}
+
+// lossyNote says that the returned content held invalid UTF-8, how many bytes
+// the structured output replaced, where the first is, and any place the window
+// cut inside a character. Text output prints the raw bytes, so it names that
+// as the way to see them.
+func lossyNote(replaced int, where string, cuts []string) string {
+	note := fmt.Sprintf("invalid UTF-8: %s replaced with U+FFFD, the first %s", countOf(replaced, "byte"), where)
+	for _, c := range cuts {
+		note += "; the window cut inside a character at " + c
+	}
+	return note + "; --format text returns the raw bytes"
+}
+
+// firstLossyLine is the lowest file line number among extract-lines' output
+// lines holding invalid UTF-8, read from the "N: " prefix each one carries.
+// The lowest, not the first printed: --lines with --context prints in map
+// order.
+func firstLossyLine(content string) int {
+	first := 0
+	for _, line := range strings.Split(content, "\n") {
+		if utf8.ValidString(line) {
+			continue
+		}
+		num, _, ok := strings.Cut(line, ": ")
+		if n, err := strconv.Atoi(num); ok && err == nil && (first == 0 || n < first) {
+			first = n
+		}
+	}
+	return first
 }
 
 // countOf renders n with its noun, so a one-line file is not "1 lines".
@@ -744,12 +898,17 @@ type ExtractLinesOptions struct {
 //
 // Binary, Size and Note mark a binary file, whose lines are not returned, as
 // ReadFileResult does (epic 35 T2). Size is set only then.
+//
+// Lossy, Replaced and Note mark invalid UTF-8 in the returned lines, as
+// ReadFileResult does, with the file line number of the first (epic 38 T1).
 type ExtractLinesResult struct {
 	Path       string `json:"path"`
 	Content    string `json:"content"`
 	Lines      int    `json:"lines"`
 	Size       int64  `json:"size,omitempty"`
 	Binary     bool   `json:"binary,omitempty"`
+	Lossy      bool   `json:"lossy,omitempty"`
+	Replaced   int    `json:"replaced,omitempty"`
 	TotalLines int    `json:"total_lines,omitempty"`
 	Note       string `json:"note,omitempty"`
 }
@@ -952,6 +1111,14 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 			// Not in total_lines alone: it is omitted when the file has 0 lines.
 			res.Note = fmt.Sprintf("%s past the end: the file has %s", requestedRange(opts.StartLine, opts.EndLine), countOf(total, "line"))
 		}
+	}
+
+	// Each past-the-end note above comes with no lines returned, so it and
+	// this one never meet (epic 38 T1).
+	if n, _ := invalidUTF8(res.Content); n > 0 {
+		res.Lossy = true
+		res.Replaced = n
+		res.Note = lossyNote(n, fmt.Sprintf("on line %d", firstLossyLine(res.Content)), nil)
 	}
 
 	return res, nil
