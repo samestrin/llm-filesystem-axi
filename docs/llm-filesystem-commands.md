@@ -34,7 +34,7 @@ A numeric flag that counts or sizes something — `--line-start`, `--line-count`
 
 ## Commands
 
-No read or copy command hangs on a non-regular file: `read-file`, `read-multiple-files`, `extract-lines` and `copy-file` refuse a FIFO, socket or device with `not a regular file` — a tree copy, `copy-file` or `move-file`'s copy fallback, preflights the source and refuses before writing anything — and `sync-directories` and `compress-files` skip one, reporting it under `skipped` and exiting `0` when a non-regular file is the only omission. `list-directory` lists one without opening it, so its `is_readable` and `is_writable` are `false`. `write-file` still blocks on a FIFO today; it is outside this rule.
+No read or copy command hangs on a non-regular file: `read-file`, `read-multiple-files`, `extract-lines` and `copy-file` refuse a FIFO, socket or device with `not a regular file` — a tree copy, `copy-file` or `move-file`'s copy fallback, preflights the source and refuses before writing anything — and `sync-directories` and `compress-files` skip one, reporting it under `skipped` and exiting `0` when a non-regular file is the only omission. `list-directory` lists one without opening it, so its `is_readable` and `is_writable` are `false`. `write-file`, `write-multiple-files` and `large-write-file` refuse a destination that exists and is not a regular file — a FIFO, socket or device, or a symlink to one — with `not a regular file: <path>`, exit `1`, and leave it untouched; in `write-multiple-files` that entry fails and the rest are written. A missing destination, a regular file and a directory (which fails as it did) are unchanged.
 
 ### Reading Files
 
