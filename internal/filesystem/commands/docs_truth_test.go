@@ -352,3 +352,67 @@ func TestNonRegularStatementGuardFlagsMissingStatement(t *testing.T) {
 		t.Errorf("the full statement was flagged: %v", p)
 	}
 }
+
+// lossyAnchor opens the statement of how a read marks invalid UTF-8.
+const lossyAnchor = "A read whose content holds invalid UTF-8"
+
+// lossyStatementProblems returns one message per part of the lossy statement
+// missing from the line that carries anchor, or one message if no line does.
+func lossyStatementProblems(body string) []string {
+	line := ""
+	for _, l := range strings.Split(body, "\n") {
+		if strings.Contains(l, lossyAnchor) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		return []string{"no line carries the lossy statement (looking for: " + lossyAnchor + ")"}
+	}
+	var out []string
+	for _, want := range []string{
+		"`read-file`", "`extract-lines`", "`read-multiple-files`",
+		"`lossy: true`", "`replaced`", "`note`", "U+FFFD", "`--format text`",
+	} {
+		if !strings.Contains(line, want) {
+			out = append(out, "the statement is missing "+want)
+		}
+	}
+	return out
+}
+
+// Defends Epic 38 T3: both docs say a read that rewrote invalid UTF-8 is
+// marked lossy, how many bytes were replaced and where, and that text output
+// returns the raw bytes. Without it the statement could rot away and an agent
+// would again take a U+FFFD in the content for a character the file holds.
+func TestDocsStateTheLossyMarking(t *testing.T) {
+	for _, path := range []string{
+		"../../../docs/llm-filesystem-commands.md",
+		"../../../integrations/cli/AGENTS.md",
+	} {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading %s: %v", path, err)
+		}
+		for _, msg := range lossyStatementProblems(string(body)) {
+			t.Errorf("%s: %s", path, msg)
+		}
+	}
+}
+
+// Proves the lossy guard can fail: a body without the statement is flagged,
+// a statement naming only read-file and lossy is flagged for each missing
+// part, and the full statement passes.
+func TestLossyStatementGuardFlagsMissingStatement(t *testing.T) {
+	if p := lossyStatementProblems("invalid UTF-8 with no NUL is text."); len(p) != 1 {
+		t.Errorf("a body without the statement produced %v, want the missing-statement finding", p)
+	}
+	half := lossyAnchor + ": `read-file` reports `lossy: true`."
+	if p := lossyStatementProblems(half); len(p) != 6 {
+		t.Errorf("the half statement produced %v, want the six missing findings", p)
+	}
+	full := lossyAnchor + ": `read-file`, `extract-lines` and `read-multiple-files` report `lossy: true`, `replaced` and a `note`; U+FFFD; `--format text` returns the raw bytes."
+	if p := lossyStatementProblems(full); len(p) != 0 {
+		t.Errorf("the full statement was flagged: %v", p)
+	}
+}

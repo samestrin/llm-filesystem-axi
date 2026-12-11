@@ -22,6 +22,8 @@ Every command takes `--help`. Run `llm-filesystem` with no arguments to see the 
 
 A file with a NUL in its first 512 bytes is binary: `read-file`, `extract-lines` and `read-multiple-files` exit `0` with `binary: true`, empty `content`, the file's `size` and a `note` saying it is binary and how to inspect it, instead of returning its bytes rewritten as U+FFFD. Any window or line range gets the same verdict. A binary entry in `read-multiple-files` counts as a success and spends none of the size budget.
 
+A read whose content holds invalid UTF-8 comes back with each bad byte rewritten as U+FFFD, so `read-file`, `extract-lines` and `read-multiple-files` mark it: `lossy: true`, `replaced` (how many bytes were rewritten) and a `note` naming the first one by byte offset or line, and saying when a byte window cut inside a character. Run it again with `--format text` for the raw bytes. A U+FFFD in content with no `lossy` is one the file really holds. `read-multiple-files` also counts lossy entries in a top-level `lossy`; each one is still a success.
+
 **Writing**
 
 | Command | Use it for |
