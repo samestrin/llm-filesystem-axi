@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // FileOpResult represents the result of a file operation
@@ -205,12 +206,35 @@ func copyFile(src, dst string) error {
 }
 
 func copyDir(src, dst string) error {
+	return copyDirTracked(src, dst, &copyRecord{})
+}
+
+// copyRecord is what a tree copy changed at its destination, in the order it
+// happened: the paths it created, and the existing files it replaced.
+type copyRecord struct {
+	created     []string
+	overwritten []string
+}
+
+// copyDirTracked is copyDir that records in rec every path it creates and
+// every existing file it replaces, so a caller whose copy fails can remove
+// exactly what the copy made. A path is recorded as created only when it was
+// absent just before this call wrote it.
+func copyDirTracked(src, dst string, rec *copyRecord) error {
 	srcInfo, err := os.Stat(src)
 	if err != nil {
 		return err
 	}
 
-	if err := os.MkdirAll(dst, srcInfo.Mode()); err != nil {
+	if _, err := os.Lstat(dst); os.IsNotExist(err) {
+		// A directory another process made since the Lstat is used, not
+		// claimed, as in mkdirAllTracked.
+		if err := makeDir(dst, srcInfo.Mode()); err == nil {
+			rec.created = append(rec.created, dst)
+		} else if info, serr := os.Stat(dst); !errors.Is(err, fs.ErrExist) || serr != nil || !info.IsDir() {
+			return err
+		}
+	} else if err := os.MkdirAll(dst, srcInfo.Mode()); err != nil {
 		return err
 	}
 
@@ -224,17 +248,59 @@ func copyDir(src, dst string) error {
 		dstPath := filepath.Join(dst, entry.Name())
 
 		if entry.IsDir() {
-			if err := copyDir(srcPath, dstPath); err != nil {
+			if err := copyDirTracked(srcPath, dstPath, rec); err != nil {
 				return err
 			}
 		} else {
+			_, lerr := os.Lstat(dstPath)
 			if err := copyTreeFile(srcPath, dstPath); err != nil {
 				return err
+			}
+			if os.IsNotExist(lerr) {
+				rec.created = append(rec.created, dstPath)
+			} else {
+				rec.overwritten = append(rec.overwritten, dstPath)
 			}
 		}
 	}
 
 	return nil
+}
+
+// undoPartialMove removes what a failed tree copy into dst created (the
+// copy's own paths, newest first, then the parents mkdirAllTracked made) and
+// returns the clauses an error must add: any file the copy overwrote, which
+// is kept because its old content is gone, and anything the cleanup could not
+// remove. Nothing that existed before the move is removed.
+func undoPartialMove(src, dst string, rec *copyRecord, parents []string) string {
+	paths := make([]string, 0, len(rec.created)+len(parents))
+	for i := len(rec.created) - 1; i >= 0; i-- {
+		paths = append(paths, rec.created[i])
+	}
+	paths = append(paths, parents...)
+	var left int
+	var firstErr error
+	for _, p := range paths {
+		if err := removePath(p); err != nil {
+			left++
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+
+	msg := "; the source is intact at " + src
+	if n := len(rec.overwritten); n > 0 {
+		msg += fmt.Sprintf("; %d existing file(s) were overwritten by the copy and cannot be restored, so they are kept with the new content: %s", n, strings.Join(rec.overwritten, ", "))
+	}
+	if left > 0 {
+		noun := "paths"
+		if left == 1 {
+			noun = "path"
+		}
+		msg += fmt.Sprintf("; the partial copy at %s could not be fully removed, %d %s left behind (first: %v)", dst, left, noun, firstErr)
+	}
+	return msg
 }
 
 // copyTreeFile is copyFile as a tree copy calls it, swappable so a test can
@@ -338,9 +404,9 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 				removeCreatedDirs(created)
 				return nil, fmt.Errorf("failed to move directory: %w", err)
 			}
-			if err := copyDir(srcPath, dstPath); err != nil {
-				removeCreatedDirs(created)
-				return nil, fmt.Errorf("failed to move directory: %w", err)
+			rec := &copyRecord{}
+			if err := copyDirTracked(srcPath, dstPath, rec); err != nil {
+				return nil, fmt.Errorf("failed to move directory: %w%s", err, undoPartialMove(srcPath, dstPath, rec, created))
 			}
 			// RemoveAll empties what it can before it fails, so all that can
 			// be promised is that what remains of the source is still there.

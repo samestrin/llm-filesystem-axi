@@ -161,3 +161,27 @@ func TestMoveFileFailedCopyNamesWhatCleanupLeft(t *testing.T) {
 		}
 	}
 }
+
+// Epic 40 T1: a subdirectory another process makes at the destination while
+// the copy runs is not this call's, so the cleanup leaves it and what is in it.
+func TestMoveFileFailedCopyKeepsAForeignSubdirectory(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "tree")
+	srcFiles := map[string]string{"sub/a.txt": "a", "z.txt": "z"}
+	writeTree(t, src, srcFiles)
+	dst := filepath.Join(t.TempDir(), "tree")
+	sub := filepath.Join(dst, "sub")
+	raceAtDestination(t, sub, func() { writeTree(t, sub, map[string]string{"theirs.txt": "theirs"}) })
+	forceCopyFallback(t)
+	failTreeCopyAfter(t, 1)
+
+	_, err := MoveFile(MoveFileOptions{Source: src, Destination: dst})
+	if err == nil {
+		t.Fatal("MoveFile succeeded with the copy failed part-way")
+	}
+	assertTree(t, src, srcFiles)
+	assertTree(t, sub, map[string]string{"theirs.txt": "theirs"})
+	assertGone(t, sub, "a.txt")
+	if !strings.Contains(err.Error(), "input/output error") {
+		t.Errorf("error %q does not carry the copy failure; the race should have been tolerated", err)
+	}
+}
