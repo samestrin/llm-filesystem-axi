@@ -391,7 +391,7 @@ func syncDirectoriesCmd() *cobra.Command {
 					}
 					skips := ""
 					if result.Skipped != nil {
-						skips = fmt.Sprintf(", %d skipped (not regular files)", result.Skipped.Count)
+						skips = fmt.Sprintf(", %d skipped", result.Skipped.Count)
 					}
 					return fmt.Sprintf("%sSynced %s to %s\n%d files copied, %d directories created, %d failed%s",
 						prefix, result.Source, result.Destination,
