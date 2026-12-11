@@ -683,6 +683,7 @@ type ReadMultipleFilesResult struct {
 	Success   int              `json:"success"`
 	Failed    int              `json:"failed"`
 	Skipped   int              `json:"skipped,omitempty"`
+	Lossy     int              `json:"lossy,omitempty"`
 	Truncated bool             `json:"truncated,omitempty"`
 	TotalSize int64            `json:"total_size,omitempty"`
 }
