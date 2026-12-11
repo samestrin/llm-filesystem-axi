@@ -76,7 +76,7 @@ Search totals are exact: `--max-results` caps the list, not the count. Use `--ma
 | `delete-file` | Delete — requires `--confirm` |
 | `batch-file-operations` | Several copy/move/delete in one call |
 
-`move-file` and `copy-file` refuse a destination that is the source file itself — the same path, or another name for the file such as a hard link — with exit `2` and `source … and destination … are the same file; nothing was moved`/`copied` before anything is written, rather than reporting the successful no-op `rename(2)` would; no `--confirm` makes the request mean anything, and a case-only rename still moves.
+`move-file` and `copy-file` refuse a destination that is the source file itself — the same path, or another name for the file such as a hard link — with exit `2` and `source … and destination … are the same file; nothing was moved`/`copied` before anything is written, rather than reporting the successful no-op `rename(2)` would; no `--confirm` makes the request mean anything, and a case-only rename still moves. A move that copied but then could not remove its source is an error, not a success: exit `1` with `move incomplete: … both exist`, both copies stay on disk and neither is deleted, rather than reporting a move that was a copy.
 
 **Disk and archives**
 
@@ -90,6 +90,8 @@ Search totals are exact: `--max-results` caps the list, not the count. Use `--ma
 | `list-allowed-directories` | Show the sandbox, if one is set |
 
 `get-disk-usage` and `find-large-files` fail on a missing or unreadable path. A directory below the path that they cannot read does not stop the walk: it is listed under `skipped`, with a count and `path: reason` entries, and the run exits `0`. Totals then cover only what was read, except that `get-disk-usage` still counts the unreadable directory itself in `total_dirs`; only its contents are missing. A walk that read everything has no `skipped` field.
+
+`sync-directories` refuses a destination entry that is the same file as its source — a hard-linked pair — listing it under `skipped` with `same file as the destination (a hard link); nothing was copied` and leaving it untouched; when that is the only omission the run still exits `0`.
 
 `extract-archive` limits decompression bombs with `--max-bytes` (default 1 GiB total) and `--max-entries` (default 100,000); either accepts `-1` for no limit. For example: `llm-filesystem extract-archive --archive file.zip --dest extracted --max-bytes 1048576 --max-entries 1000`.
 
