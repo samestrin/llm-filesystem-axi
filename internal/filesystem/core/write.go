@@ -56,6 +56,9 @@ func WriteFile(opts WriteFileOptions) (*WriteFileResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := refuseNonRegularWrite(normalizedPath, opts.Path); err != nil {
+		return nil, err
+	}
 
 	// Create parent directories if needed
 	if opts.CreateDirs {
@@ -135,6 +138,21 @@ func resolveWriteSymlink(path string) (target string, symlink bool, err error) {
 		return "", true, fmt.Errorf("failed to resolve symlink: %w", err)
 	}
 	return target, true, nil
+}
+
+// refuseNonRegularWrite refuses a destination that exists and is not a
+// regular file, following a final symlink. Opening a FIFO for writing blocks
+// until a reader connects, so write-file hung; large-write-file renamed a
+// regular file over it and reported success (epic 39). A missing destination,
+// or a dangling link, is left to the write. A directory is left to it too: the
+// write already fails on one without changing it, saying it is a directory.
+// shown is the path as the caller gave it.
+func refuseNonRegularWrite(path, shown string) error {
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().IsRegular() || info.IsDir() {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", errNotRegularFile, shown)
 }
 
 // refuseHardLinks refuses a write to a file with more than one name when
@@ -262,6 +280,9 @@ func LargeWriteFile(opts LargeWriteFileOptions) (*WriteFileResult, error) {
 
 	targetWritten, isSymlink, err := resolveWriteSymlink(normalizedPath)
 	if err != nil {
+		return nil, err
+	}
+	if err := refuseNonRegularWrite(normalizedPath, opts.Path); err != nil {
 		return nil, err
 	}
 
