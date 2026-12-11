@@ -310,38 +310,54 @@ func windowCuts(path string, start int64, content string) []string {
 	}
 	defer file.Close()
 
-	var cuts []string
+	// The file's bytes either side of the window, so a character that spans
+	// an edge is decoded whole. A window can lie wholly inside one character,
+	// so the character found at the start may cross the end as well.
+	end := start + int64(len(content))
+	pre := make([]byte, min(start, utf8.UTFMax-1))
+	if n, _ := file.ReadAt(pre, start-int64(len(pre))); n < len(pre) {
+		pre = pre[len(pre)-n:]
+	}
+	post := make([]byte, utf8.UTFMax-1)
+	n, _ := file.ReadAt(post, end)
+	post = post[:n]
+
+	var startCut, endCut bool
 	// The window starts on a continuation byte: look back for the lead byte of
 	// a character that covers it.
-	if start > 0 && content != "" && !utf8.RuneStart(content[0]) {
-		pre := make([]byte, min(start, utf8.UTFMax-1))
-		if n, _ := file.ReadAt(pre, start-int64(len(pre))); n == len(pre) {
-			for j := 1; j <= len(pre); j++ {
-				if lead := pre[len(pre)-j:]; utf8.RuneStart(lead[0]) {
-					if size := validRuneLen(string(lead) + content[:min(len(content), utf8.UTFMax)]); size > j {
-						cuts = append(cuts, fmt.Sprintf("its start, byte offset %d", start))
-					}
-					break
-				}
+	if len(pre) > 0 && content != "" && !utf8.RuneStart(content[0]) {
+		for j := 1; j <= len(pre); j++ {
+			if utf8.RuneStart(pre[len(pre)-j]) {
+				size := validRuneLen(string(pre[len(pre)-j:]) + content + string(post))
+				startCut = size > j
+				endCut = size > j+len(content)
+				break
 			}
 		}
 	}
-	// The window ends on an incomplete character: look ahead for the bytes
-	// that complete it. Nothing ahead means the file itself ends there.
-	for j := 1; j <= min(len(content), utf8.UTFMax-1); j++ {
-		tail := content[len(content)-j:]
-		if !utf8.RuneStart(tail[0]) {
-			continue
-		}
-		if !utf8.FullRuneInString(tail) {
-			end := start + int64(len(content))
-			post := make([]byte, utf8.UTFMax-1)
-			n, _ := file.ReadAt(post, end)
-			if size := validRuneLen(tail + string(post[:n])); size > j {
-				cuts = append(cuts, fmt.Sprintf("its end, byte offset %d", end))
+	// The window ends on an incomplete character: walk back over continuation
+	// bytes to its lead and look ahead for the bytes that complete it. Nothing
+	// ahead means the file itself ends there. A lead found only before the
+	// window was the start check's to judge.
+	if !endCut {
+		for j := 1; j <= min(len(content), utf8.UTFMax-1); j++ {
+			tail := content[len(content)-j:]
+			if !utf8.RuneStart(tail[0]) {
+				continue
 			}
+			if !utf8.FullRuneInString(tail) {
+				endCut = validRuneLen(tail+string(post)) > j
+			}
+			break
 		}
-		break
+	}
+
+	var cuts []string
+	if startCut {
+		cuts = append(cuts, fmt.Sprintf("its start, byte offset %d", start))
+	}
+	if endCut {
+		cuts = append(cuts, fmt.Sprintf("its end, byte offset %d", end))
 	}
 	return cuts
 }
