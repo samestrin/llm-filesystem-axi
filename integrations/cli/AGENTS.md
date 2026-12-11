@@ -34,6 +34,8 @@ A read whose content holds invalid UTF-8 comes back with each bad byte rewritten
 | `create-directory` | Create a directory |
 | `get-file-info` | Size, mode, timestamps and type for one path |
 
+`write-file`, `write-multiple-files` and `large-write-file` refuse a destination that exists and is not a regular file — a FIFO, socket or device, or a symlink to one — with `not a regular file: <path>` and exit `1`, before opening it and leaving it as it was; in `write-multiple-files` that entry fails and the others are still written. A missing destination, a regular file and a directory behave as before.
+
 **Editing**
 
 | Command | Use it for |
@@ -55,6 +57,8 @@ A read whose content holds invalid UTF-8 comes back with each bad byte rewritten
 |---|---|
 | `list-directory` | List a directory, with filtering, sorting and pagination |
 | `get-directory-tree` | Tree overview to a given `--depth` |
+
+`list-directory` types a FIFO, socket or device as `pipe`, `socket` or `device` in the `type` field instead of `file`, and the text format marks those lines with the kind (`[pipe]`), so a pipe no longer reads as a file; the entry is still listed without opening it, and its `is_readable` and `is_writable` are `false`.
 
 `get-directory-tree` shows a symlink — to a directory, to a file or dangling — as a `type: symlink` leaf that is never followed and never counted in the totals; a link to a file shows only with `--include-files`. It lists what it could not read below the root under `skipped`, with a count and `path: reason` entries, and still exits `0`; a symlink is a leaf, not a skip, and a directory at `--depth` is not read by design so it is not a skip. An unreadable root is an error. A fully readable tree has no `skipped` field.
 
