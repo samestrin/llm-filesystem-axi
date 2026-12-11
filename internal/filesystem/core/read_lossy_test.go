@@ -85,6 +85,56 @@ func TestReadFileReportsInvalidUTF8(t *testing.T) {
 	}
 }
 
+// Epic 38 T1, review of #181: the note names each edge of the window that cut
+// inside a character. A window lying wholly inside one character has no rune
+// start in it at all, and was reported as invalid UTF-8 with no cut, which
+// presents a valid file as a broken one. A window ending two bytes into a
+// three-byte character ends on a continuation byte, so finding its lead byte
+// means looking past the last byte.
+func TestReadFileNamesEachCutEdge(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		opts    ReadFileOptions
+		want    []string
+		notWant []string
+	}{
+		{"inside a 4-byte character", "\xf0\x9f\x9a\x80\n", ReadFileOptions{StartOffset: 1, MaxSize: 2},
+			[]string{"its start, byte offset 1", "its end, byte offset 3"}, nil},
+		{"inside a 3-byte character", "\xe2\x82\xac\n", ReadFileOptions{StartOffset: 1, MaxSize: 1},
+			[]string{"its start, byte offset 1", "its end, byte offset 2"}, nil},
+		{"ends two bytes into a 3-byte character", "a\xe2\x82\xac\n", ReadFileOptions{MaxSize: 3},
+			[]string{"its end, byte offset 3"}, []string{"its start"}},
+		{"starts inside one character, ends inside another", "\xc3\xa9x\xc3\xa9\n", ReadFileOptions{StartOffset: 1, MaxSize: 3},
+			[]string{"its start, byte offset 1", "its end, byte offset 4"}, nil},
+		{"starts inside a character, ends cleanly", "\xe2\x82\xacab\n", ReadFileOptions{StartOffset: 2, MaxSize: 2},
+			[]string{"its start, byte offset 2"}, []string{"its end"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := tc.opts
+			opts.Path = writeLossy(t, tc.content)
+			res, err := ReadFile(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !res.Lossy {
+				t.Fatalf("not lossy: content %q", res.Content)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(res.Note, w) {
+					t.Errorf("note = %q, want it to name %q", res.Note, w)
+				}
+			}
+			for _, w := range tc.notWant {
+				if strings.Contains(res.Note, w) {
+					t.Errorf("note = %q, names %q, which is not a cut", res.Note, w)
+				}
+			}
+		})
+	}
+}
+
 // Epic 38 T1: a window cut inside a character is reported, not moved. Its
 // boundaries and next_offset are those of a read without the report, so a
 // caller resuming from next_offset reads every byte exactly once.
