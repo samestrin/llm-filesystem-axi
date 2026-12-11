@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -316,7 +317,8 @@ var removePath = os.Remove
 var renamePath = os.Rename
 
 // evalSymlinks is filepath.EvalSymlinks, swappable so a test can reach
-// CopyFile's resolve failure, which follows a Stat that succeeded.
+// CopyFile's resolve failure, which follows a Stat that succeeded, and
+// MoveFile's lexical fallback when a directory cannot be resolved.
 var evalSymlinks = filepath.EvalSymlinks
 
 // makeDir is os.Mkdir, swappable so a test can fail or race directory
@@ -434,9 +436,41 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 		Message:     "Move completed successfully",
 		Symlink:     isLink,
 		Target:      linkTarget,
-		RelativeTargetMayBreak: isLink && !filepath.IsAbs(linkTarget) &&
-			filepath.Dir(srcPath) != filepath.Dir(dstPath),
+		RelativeTargetMayBreak: isLink && !targetIsRooted(linkTarget, runtime.GOOS == "windows") &&
+			resolvedDir(srcPath) != resolvedDir(dstPath),
 	}, nil
+}
+
+// resolvedDir is the parent directory of path with its links resolved, so a
+// move into an alias of the same directory compares equal. It falls back to
+// the lexical parent when that directory cannot be resolved.
+func resolvedDir(path string) string {
+	dir := filepath.Dir(path)
+	if resolved, err := evalSymlinks(dir); err == nil {
+		return resolved
+	}
+	return dir
+}
+
+// targetIsRooted reports whether a link's text names a path from a root, so
+// it means the same thing whichever directory the link sits in. It works on
+// the string alone, under Windows rules when windows is set, so every runner
+// can test both: on Windows a leading separator (`\x`, a UNC `\\server\x`) or
+// a drive with a separator (`C:\x`) is rooted, and filepath.IsAbs would call
+// `\x` relative. A drive-relative `C:x` is not rooted.
+func targetIsRooted(target string, windows bool) bool {
+	if !windows {
+		return strings.HasPrefix(target, "/")
+	}
+	isSep := func(c byte) bool { return c == '\\' || c == '/' }
+	if len(target) > 0 && isSep(target[0]) {
+		return true
+	}
+	if len(target) >= 3 && target[1] == ':' && isSep(target[2]) {
+		c := target[0] | 0x20
+		return c >= 'a' && c <= 'z'
+	}
+	return false
 }
 
 // mkdirAllTracked is os.MkdirAll that returns the directories it created,
