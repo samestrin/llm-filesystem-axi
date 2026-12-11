@@ -56,6 +56,20 @@ A read that starts at or past the end of the file still succeeds — the remaind
 
 A file with a NUL in its first 512 bytes is **binary, and its bytes are not returned**: as a string they come back rewritten as U+FFFD, so a caller could not tell what the file held. `read-file`, `extract-lines` and `read-multiple-files` instead exit `0` with `binary: true`, empty `content`, the file's `size` — not bytes returned — and a `note` saying the file is binary and how to inspect it (a hex dump), in TOON, JSON and text alike; the text formats print the note. The verdict is of the file's first 512 bytes whatever window or line range is asked for, so a window into a binary file is reported binary too. An empty file is text, and invalid UTF-8 with no NUL is text. A binary entry in `read-multiple-files` counts as `success`, spends none of the shared size budget and is not marked `truncated`.
 
+A read whose content holds invalid UTF-8 **says the output rewrote it**. TOON and JSON can only carry valid UTF-8, so each invalid byte comes back as one U+FFFD — indistinguishable from a U+FFFD the file really holds. `read-file`, `extract-lines` and `read-multiple-files` therefore mark such content with `lossy: true`, `replaced` — the number of bytes rewritten — and a `note` naming the first one, by byte offset for a whole read or a `--start-offset` window and by line for `--line-start` and `extract-lines`. A byte window that cuts through a valid multi-byte character makes its edge bytes invalid in the returned content; the note says the window cut inside a character at its start or end, and `next_offset` still resumes on the next byte. The marking is of the content actually returned, so a window or a budget cut that leaves the bad bytes out carries none, and valid UTF-8 output is unchanged. `--format text` prints the raw bytes, unchanged and unmarked, and the note points there. A lossy read still exits `0`; in `read-multiple-files` each such entry is marked, counts as `success`, and a top-level `lossy` counts them, recounted after the shared budget cut:
+
+```bash
+$ printf 'bad \xff byte\n' > latin.txt
+$ llm-filesystem read-file --path latin.txt
+content: "bad � byte\n"
+lines: 1
+lossy: true
+note: "invalid UTF-8: 1 byte replaced with U+FFFD, the first at byte offset 4; --format text returns the raw bytes"
+path: latin.txt
+replaced: 1
+size: 11
+```
+
 ### Writing Files
 
 | Command | Description | Example |
