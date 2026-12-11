@@ -678,11 +678,15 @@ type ReadMultipleFilesOptions struct {
 // already spent. They are neither a success nor a failure, and without a counter
 // of their own success+failed summed to less than the number of files — so a
 // caller checking failed == 0 concluded everything had been read.
+// Lossy counts entries whose returned content the encoders rewrite, each marked
+// as read-file marks it. Such an entry is still a success: it was read, and
+// only its encoding changed (epic 38 T2). Absent when there are none.
 type ReadMultipleFilesResult struct {
 	Files     []ReadFileResult `json:"files"`
 	Success   int              `json:"success"`
 	Failed    int              `json:"failed"`
 	Skipped   int              `json:"skipped,omitempty"`
+	Lossy     int              `json:"lossy,omitempty"`
 	Truncated bool             `json:"truncated,omitempty"`
 	TotalSize int64            `json:"total_size,omitempty"`
 }
@@ -848,17 +852,33 @@ func ReadMultipleFiles(opts ReadMultipleFilesOptions) (*ReadMultipleFilesResult,
 				results[i].Lines = strings.Count(kept, "\n")
 				results[i].NextOffset = int64(len(kept))
 				results[i].Truncated = true
+
+				// ReadFile marked the content before this cut, so the marking
+				// can name bytes no longer returned (epic 38 T2). Recount on
+				// what was kept. The read started at 0 and the lossy note is
+				// the only one such a read carries, so it is safe to clear.
+				results[i].Lossy, results[i].Replaced, results[i].Note = false, 0, ""
+				if n, first := invalidUTF8(kept); n > 0 {
+					results[i].Lossy = true
+					results[i].Replaced = n
+					results[i].Note = lossyNote(n, fmt.Sprintf("at byte offset %d", first), windowCuts(results[i].Path, 0, kept))
+				}
 			}
 			spent = maxTotalSize
 		}
 	}
 
 	// Computed after the goroutines join, so it needs no lock of its own.
+	// Counted after the budget pass, so an entry whose bad bytes were cut away
+	// is not counted.
 	truncated := false
+	lossy := 0
 	for _, r := range results {
 		if r.Truncated {
 			truncated = true
-			break
+		}
+		if r.Lossy {
+			lossy++
 		}
 	}
 
@@ -867,6 +887,7 @@ func ReadMultipleFiles(opts ReadMultipleFilesOptions) (*ReadMultipleFilesResult,
 		Success: success,
 		Failed:  failed,
 		Skipped: skipped,
+		Lossy:   lossy,
 	}
 	if truncated {
 		out.Truncated = true
