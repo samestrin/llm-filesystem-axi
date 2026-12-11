@@ -228,7 +228,7 @@ func copyDir(src, dst string) error {
 				return err
 			}
 		} else {
-			if err := copyFile(srcPath, dstPath); err != nil {
+			if err := copyTreeFile(srcPath, dstPath); err != nil {
 				return err
 			}
 		}
@@ -236,6 +236,14 @@ func copyDir(src, dst string) error {
 
 	return nil
 }
+
+// copyTreeFile is copyFile as a tree copy calls it, swappable so a test can
+// fail a tree copy part-way, after some files are already written.
+var copyTreeFile = copyFile
+
+// removePath is os.Remove as a failed move's cleanup calls it, swappable so a
+// test can make that cleanup fail.
+var removePath = os.Remove
 
 // renamePath is os.Rename, swappable so a test can force the copy fallback a
 // cross-filesystem move takes.
