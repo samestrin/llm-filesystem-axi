@@ -964,8 +964,10 @@ type SyncResult struct {
 	DryRun      bool     `json:"dry_run,omitempty"`
 	Planned     []string `json:"planned,omitempty"`
 	// Skipped lists the non-regular source entries (a FIFO, a socket, a
-	// device) left uncopied by design, as "relpath: not a regular file". They
-	// are not failures, so they do not touch Success. Nil when none.
+	// device) left uncopied by design, as "relpath: not a regular file", and
+	// any entry whose destination is the same file as the source (a hard
+	// link). They are not failures, so they do not touch Success. Nil when
+	// none.
 	Skipped *SkipReport `json:"skipped,omitempty"`
 }
 
@@ -1095,6 +1097,14 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 				skipped.add(relPath, errors.New(reason))
 				return nil
 			}
+			// A destination hard-linked to its source is the source: copyFile's
+			// temp-file rename split the link and the sync counted it as
+			// copied. It is refused as copy-file refuses it, and listed under
+			// skipped rather than failed (epic 36 T3).
+			if reason := sameFileReason(path, dstPath); reason != "" {
+				skipped.add(relPath, errors.New(reason))
+				return nil
+			}
 			if !opts.DryRun {
 				// copyFile takes (src, dst). This passed (dst, src), so it
 				// opened a destination that did not exist yet and failed.
@@ -1132,7 +1142,7 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 // with a sample of their relative paths. A sync replaced them, a newer file
 // with older content included, with no --confirm (EST-8264). A non-regular
 // source entry is skipped by the sync, so it replaces nothing and is not
-// counted.
+// counted; nor is a destination that is the source itself (a hard link).
 func syncReplacements(src, dst string) (int, []string) {
 	n := 0
 	var sample []string
@@ -1147,6 +1157,9 @@ func syncReplacements(src, dst string) (int, []string) {
 		if err != nil {
 			return nil
 		}
+		if sameFileReason(path, filepath.Join(dst, rel)) != "" {
+			return nil
+		}
 		if _, err := os.Lstat(filepath.Join(dst, rel)); err == nil {
 			n++
 			if len(sample) < 5 {
@@ -1156,6 +1169,16 @@ func syncReplacements(src, dst string) (int, []string) {
 		return nil
 	})
 	return n, sample
+}
+
+// sameFileReason is the skip reason for a sync entry whose destination is the
+// same file as its source, "" otherwise. It is CheckNotSameFile's test, as
+// copy-file applies it, without the paths: the skip entry names the path.
+func sameFileReason(src, dst string) string {
+	if CheckNotSameFile(src, dst, "copied", true) == nil {
+		return ""
+	}
+	return "same file as the destination (a hard link); nothing was copied"
 }
 
 // ListAllowedDirectoriesResult represents the allowed directories
