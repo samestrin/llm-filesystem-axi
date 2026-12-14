@@ -61,8 +61,14 @@ jobs:
 
   # install.sh and the install tests behave differently on macOS (BSD
   # userland, no sha256sum), so they run there too.
+  #
+  # The job passes in about a minute. Twice it hung until GitHub cancelled it
+  # at 15m, and a cancelled job keeps no log, so nothing said which test hung.
+  # The go test -timeout panics first and prints every goroutine's stack; -v
+  # names the test that was running.
   test-macos:
     runs-on: macos-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -71,7 +77,7 @@ jobs:
       - name: build the CLI for the end-to-end tests
         run: make build
       - name: test
-        run: go test ./...
+        run: go test -v -timeout 5m ./...
 
   build:
     runs-on: ubuntu-latest
