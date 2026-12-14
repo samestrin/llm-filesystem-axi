@@ -102,6 +102,9 @@ func CopyFile(opts CopyFileOptions) (*FileOpResult, error) {
 	if err := CheckNotSameFile(srcPath, dstPath, "copied", true); err != nil {
 		return nil, err
 	}
+	if err := refuseNonRegularDest(dstPath); err != nil {
+		return nil, err
+	}
 
 	if srcInfo.IsDir() {
 		if err := checkTreeLinks(srcPath, opts.AllowedDirs); err != nil {
@@ -139,6 +142,24 @@ func CopyFile(opts CopyFileOptions) (*FileOpResult, error) {
 		SourceSymlink: isLink,
 		Followed:      followed,
 	}, nil
+}
+
+// refuseNonRegularDest refuses a copy or move whose destination entry is a
+// pipe, socket or device. A rename over one replaced it and reported success,
+// so a FIFO a reader was waiting on was destroyed (epic 41). Lstat, not Stat:
+// a symlink destination is replaced as a link, whatever it points at. A
+// missing destination, a regular file or a directory is left to the copy or
+// move, which already handles each.
+func refuseNonRegularDest(dst string) error {
+	info, err := os.Lstat(dst)
+	if err != nil {
+		return nil
+	}
+	mode := info.Mode()
+	if mode.IsRegular() || mode.IsDir() || mode&os.ModeSymlink != 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", errNotRegularFile, dst)
 }
 
 // lastLinkTarget follows a chain of links from path and returns the first
@@ -371,6 +392,9 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 		return nil, err
 	}
 	if err := CheckNotSameFile(srcPath, dstPath, "moved", false); err != nil {
+		return nil, err
+	}
+	if err := refuseNonRegularDest(dstPath); err != nil {
 		return nil, err
 	}
 
