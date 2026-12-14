@@ -146,13 +146,18 @@ func resolveWriteSymlink(path string) (target string, symlink bool, err error) {
 // regular file over it and reported success (epic 39). A missing destination,
 // or a dangling link, is left to the write. A directory is left to it too: the
 // write already fails on one without changing it, saying it is a directory.
-// shown is the path as the caller gave it.
+// shown is the path as the caller gave it. The hint names the destination
+// rather than the flags, which were fine (epic 42); it rides only this refusal,
+// so read and copy commands sharing errNotRegularFile keep the generic hint.
 func refuseNonRegularWrite(path, shown string) error {
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().IsRegular() || info.IsDir() {
 		return nil
 	}
-	return fmt.Errorf("%w: %s", errNotRegularFile, shown)
+	return &HintedError{
+		Err:  fmt.Errorf("%w: %s", errNotRegularFile, shown),
+		Hint: "Write to a regular file: a pipe, socket or device cannot be written",
+	}
 }
 
 // refuseHardLinks refuses a write to a file with more than one name when
