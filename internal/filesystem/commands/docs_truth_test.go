@@ -501,6 +501,119 @@ func TestDocsStateWriteRefusalAndListDirectoryKinds(t *testing.T) {
 	}
 }
 
+// copyDestRefusalAnchor opens the statement of how copy-file and move-file
+// refuse a destination that is a FIFO, socket or device (epic 41 T1).
+const copyDestRefusalAnchor = "`copy-file` and `move-file` also refuse a destination"
+
+// copyDestRefusalProblems returns one message per part of the destination-
+// refusal statement missing from the line that carries the anchor, or one
+// message if no line does.
+func copyDestRefusalProblems(body string) []string {
+	line := ""
+	for _, l := range strings.Split(body, "\n") {
+		if strings.Contains(l, copyDestRefusalAnchor) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		return []string{"no line carries the copy/move destination-refusal statement (looking for: " + copyDestRefusalAnchor + ")"}
+	}
+	var out []string
+	for _, want := range []string{
+		"`copy-file`", "`move-file`", "not a regular file", "exit `1`",
+		"before anything is written", "`Lstat`", "symlink",
+	} {
+		if !strings.Contains(line, want) {
+			out = append(out, "the statement is missing "+want)
+		}
+	}
+	return out
+}
+
+// copyPartialAnchor opens the statement of what a failed copy-file removes
+// (epic 41 T2).
+const copyPartialAnchor = "A `copy-file` whose directory copy fails part-way"
+
+// copyPartialCleanupProblems returns one message per part of the partial-copy
+// statement missing from the line that carries the anchor, or one message if
+// no line does.
+func copyPartialCleanupProblems(body string) []string {
+	line := ""
+	for _, l := range strings.Split(body, "\n") {
+		if strings.Contains(l, copyPartialAnchor) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		return []string{"no line carries the failed-copy statement (looking for: " + copyPartialAnchor + ")"}
+	}
+	var out []string
+	for _, want := range []string{
+		"`copy-file`", "existed before", "source is intact", "overwrote", "left behind", "`Lstat`",
+	} {
+		if !strings.Contains(line, want) {
+			out = append(out, "the statement is missing "+want)
+		}
+	}
+	return out
+}
+
+// Defends epic 41 T3: both agent-facing docs say copy-file and move-file
+// refuse a FIFO, socket or device destination before anything is written (a
+// symlink destination is still replaced as a link), and that a failed copy
+// removes what it created and claims no overwrite it cannot see. Without this
+// guard the statements could rot away and an agent would again expect a copy
+// onto a pipe to be replaced in place, or a failed copy to leave a partial
+// tree at the destination with an error that does not say so.
+func TestDocsStateCopyDestRefusalAndPartialCopyCleanup(t *testing.T) {
+	for _, path := range []string{
+		"../../../docs/llm-filesystem-commands.md",
+		"../../../integrations/cli/AGENTS.md",
+	} {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading %s: %v", path, err)
+		}
+		for _, msg := range copyDestRefusalProblems(string(body)) {
+			t.Errorf("%s: %s", path, msg)
+		}
+		for _, msg := range copyPartialCleanupProblems(string(body)) {
+			t.Errorf("%s: %s", path, msg)
+		}
+	}
+}
+
+// Proves both guards can fail: a body without either statement is flagged, a
+// statement missing half its parts is flagged for each missing part, and the
+// full statements pass.
+func TestCopyRefusalAndPartialGuardsFlagMissingStatement(t *testing.T) {
+	if p := copyDestRefusalProblems("nothing here."); len(p) != 1 {
+		t.Errorf("a body without the statement produced %v, want the missing-statement finding", p)
+	}
+	half := copyDestRefusalAnchor + " that is a pipe with `not a regular file`."
+	if p := copyDestRefusalProblems(half); len(p) != 4 {
+		t.Errorf("the half refusal statement produced %v, want the four missing findings", p)
+	}
+	full := "`copy-file` and `move-file` also refuse a destination that exists and is a FIFO, socket or device with `not a regular file: <path>`, exit `1`, before anything is written; `Lstat`, so a symlink destination is still replaced as a link."
+	if p := copyDestRefusalProblems(full); len(p) != 0 {
+		t.Errorf("the full refusal statement was flagged: %v", p)
+	}
+
+	if p := copyPartialCleanupProblems("nothing here."); len(p) != 1 {
+		t.Errorf("a body without the statement produced %v, want the missing-statement finding", p)
+	}
+	halfPartial := copyPartialAnchor + " removes what it wrote."
+	if p := copyPartialCleanupProblems(halfPartial); len(p) != 5 {
+		t.Errorf("the half partial statement produced %v, want the five missing findings", p)
+	}
+	fullPartial := copyPartialAnchor + " removes exactly what the copy created, never anything that existed before, says the source is intact and names any existing file the copy overwrote as kept with the new content; only a file `Lstat` found is claimed as overwritten, and a failed cleanup names the paths left behind."
+	if p := copyPartialCleanupProblems(fullPartial); len(p) != 0 {
+		t.Errorf("the full partial statement was flagged: %v", p)
+	}
+}
+
 // Proves both guards can fail: a body without either statement is flagged, a
 // statement naming only some commands or kinds is flagged for each missing
 // part, and the full statements pass.
