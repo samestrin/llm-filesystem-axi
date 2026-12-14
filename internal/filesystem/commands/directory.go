@@ -75,9 +75,15 @@ func listDirectoryHelp(result *core.ListDirectoryResult, pattern string) []strin
 		}
 		return steps
 	}
-	return append(steps,
-		"Read a listed file: llm-filesystem read-file --path <path>",
-		"Add --full for all fields (path, mode, timestamps, ...).")
+	// read-file refuses a directory, pipe, socket or device, so the hint
+	// follows a listed regular file only (epic 42 T2).
+	for _, e := range result.Items {
+		if e.Type == "file" {
+			steps = append(steps, "Read a listed file: llm-filesystem read-file --path <path>")
+			break
+		}
+	}
+	return append(steps, "Add --full for all fields (path, mode, timestamps, ...).")
 }
 
 // listDirectoryText is list-directory's text format.
