@@ -118,17 +118,22 @@ func CopyFile(opts CopyFileOptions) (*FileOpResult, error) {
 		}
 	}
 
-	// Create destination directory if needed
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
+	// Create destination directory if needed. A copy that then fails removes
+	// the directories made here, with whatever else it created.
+	created, err := mkdirAllTracked(filepath.Dir(dstPath))
+	if err != nil {
+		removeCreatedDirs(created)
 		return nil, fmt.Errorf("failed to create destination directory: %w", err)
 	}
 
 	if srcInfo.IsDir() {
-		if err := copyDir(srcPath, dstPath); err != nil {
-			return nil, fmt.Errorf("failed to copy directory: %w", err)
+		rec := &copyRecord{}
+		if err := copyDirTracked(srcPath, dstPath, rec); err != nil {
+			return nil, fmt.Errorf("failed to copy directory: %w%s", err, undoPartialMove(srcPath, dstPath, rec, created))
 		}
 	} else {
 		if err := copyFile(srcPath, dstPath); err != nil {
+			removeCreatedDirs(created)
 			return nil, fmt.Errorf("failed to copy file: %w", err)
 		}
 	}
@@ -274,7 +279,13 @@ func copyDirTracked(src, dst string, rec *copyRecord) error {
 				return err
 			}
 		} else {
+			// Only a file Lstat found is recorded as overwritten; one whose
+			// state cannot be read is refused before anything is written,
+			// rather than guessed at.
 			_, lerr := os.Lstat(dstPath)
+			if lerr != nil && !os.IsNotExist(lerr) {
+				return lerr
+			}
 			if err := copyTreeFile(srcPath, dstPath); err != nil {
 				return err
 			}
@@ -293,7 +304,7 @@ func copyDirTracked(src, dst string, rec *copyRecord) error {
 // copy's own paths, newest first, then the parents mkdirAllTracked made) and
 // returns the clauses an error must add: any file the copy overwrote, which
 // is kept because its old content is gone, and anything the cleanup could not
-// remove. Nothing that existed before the move is removed.
+// remove. Nothing that existed before the move or copy is removed.
 func undoPartialMove(src, dst string, rec *copyRecord, parents []string) string {
 	paths := make([]string, 0, len(rec.created)+len(parents))
 	for i := len(rec.created) - 1; i >= 0; i-- {

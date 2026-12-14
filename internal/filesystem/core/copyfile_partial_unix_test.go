@@ -93,3 +93,44 @@ func TestCopyFileFailedDirCopyRemovesTheParentsItMade(t *testing.T) {
 	assertTree(t, src, srcFiles)
 	assertGone(t, base, "new1")
 }
+
+// Epic 41 T2: the parents CopyFile makes are removed on every failure path,
+// not only a failed directory copy: a parent chain that fails part-way, and a
+// single-file copy that fails after its parents were made (here an unreadable
+// source, which Stat passes and the open refuses).
+func TestCopyFileFailureRemovesTheParentsItMade(t *testing.T) {
+	newSrc := func(t *testing.T) string {
+		src := filepath.Join(t.TempDir(), "a.txt")
+		if err := os.WriteFile(src, []byte("a"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return src
+	}
+	t.Run("parent chain fails part-way", func(t *testing.T) {
+		src := newSrc(t)
+		first := filepath.Join(t.TempDir(), "one")
+		failMkdirAfter(t, 1)
+		if _, err := CopyFile(CopyFileOptions{Source: src, Destination: filepath.Join(first, "two", "a.txt")}); err == nil {
+			t.Fatal("CopyFile succeeded with its destination directory uncreatable")
+		}
+		if _, err := os.Lstat(first); !os.IsNotExist(err) {
+			t.Errorf("%s exists after a failed copy (Lstat err %v)", first, err)
+		}
+	})
+	t.Run("file copy fails", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads a mode-000 file")
+		}
+		src := newSrc(t)
+		if err := os.Chmod(src, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		first := filepath.Join(t.TempDir(), "one")
+		if _, err := CopyFile(CopyFileOptions{Source: src, Destination: filepath.Join(first, "two", "a.txt")}); err == nil {
+			t.Fatal("CopyFile succeeded with an unreadable source")
+		}
+		if _, err := os.Lstat(first); !os.IsNotExist(err) {
+			t.Errorf("%s exists after a failed copy (Lstat err %v)", first, err)
+		}
+	})
+}
