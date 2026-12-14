@@ -548,7 +548,20 @@ func isBinaryRegular(path string) (bool, error) {
 // binaryNote is what read-file and extract-lines say in place of a binary
 // file's content: that it is binary, and how to look at it instead.
 func binaryNote(path string) string {
-	return "binary file: content not returned. Inspect it with a hex dump: xxd " + path + " | head"
+	return "binary file: content not returned. Inspect it with a hex dump: xxd " + shellQuote(path) + " | head"
+}
+
+// shellQuote single-quotes a path the shell would otherwise split or expand,
+// such as one with a space in it, and leaves any other path as it is. It is
+// commands.shellQuote, copied because core cannot import commands (epic 42 T2).
+func shellQuote(s string) string {
+	unsafe := strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:,@%=", r))
+	})
+	if s != "" && unsafe < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // isBinaryContent reports whether path holds binary content: a NUL in its first
