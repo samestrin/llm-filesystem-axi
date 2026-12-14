@@ -519,8 +519,13 @@ func OutputError(err error) {
 // which is what makes it safe to attach unconditionally.
 //
 // Errors that know their own recovery still pass better steps directly through
-// emitDiagnostic; this is the floor, not the ceiling.
+// emitDiagnostic, or carry them as a *core.HintedError; this is the floor, not
+// the ceiling.
 func toolFailureSteps(err error) []string {
+	var hinted *core.HintedError
+	if errors.As(err, &hinted) && hinted.Hint != "" {
+		return []string{hinted.Hint}
+	}
 	var pe *fs.PathError
 	if errors.Is(err, fs.ErrNotExist) && errors.As(err, &pe) {
 		return []string{"See what exists there: llm-filesystem list-directory --path " + filepath.Dir(pe.Path)}

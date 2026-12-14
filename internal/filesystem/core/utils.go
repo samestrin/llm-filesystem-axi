@@ -178,6 +178,17 @@ func usageErrorf(format string, a ...any) error {
 	return &UsageError{msg: fmt.Sprintf(format, a...)}
 }
 
+// HintedError is a tool failure that knows its own recovery. It exits like any
+// other tool failure, unlike a UsageError, and its Hint replaces the generic
+// one. The message and what it wraps are unchanged.
+type HintedError struct {
+	Err  error
+	Hint string
+}
+
+func (e *HintedError) Error() string { return e.Err.Error() }
+func (e *HintedError) Unwrap() error { return e.Err }
+
 // refuseNegative refuses a negative value for a numeric flag that documents
 // no meaning for one, naming the flag and the value. Without it the value was
 // read as unset and the result reported it as honoured (epic 34).
