@@ -82,6 +82,12 @@ func swapLinkAtEditLock(t *testing.T, link, newTarget string) *error {
 
 func assertEditSwapOutcome(t *testing.T, first, second, reported string, symlink, secondAllowed bool, err error) {
 	t.Helper()
+	resolvedFirst, firstResolveErr := filepath.EvalSymlinks(first)
+	resolvedSecond, secondResolveErr := filepath.EvalSymlinks(second)
+	if firstResolveErr != nil || secondResolveErr != nil {
+		t.Fatalf("resolve targets: first: %v; second: %v", firstResolveErr, secondResolveErr)
+	}
+	first, second = resolvedFirst, resolvedSecond
 	const original = "alpha\nbeta\n"
 	const changed = "ALPHA\nbeta\n"
 	firstContent, firstErr := os.ReadFile(first)
