@@ -90,6 +90,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   follow the new symlink and unlink that file outside the project. Cleanup now
   stays inside the held project root, and the failed setup names the leftover
   temporary file by name while retaining exit `1`.
+- **An edit through a symlink is pinned to the target it checked.** The edit
+  commands resolved the final symlink once for the allowed-dirs check and again
+  for the read and write, so a link retargeted between the check and the write
+  could move the edit — and the reported `target_written` — outside what was
+  checked. `edit-block`, `edit-blocks`, `edit-multiple-blocks`, `safe-edit`,
+  `edit-file` and `search-and-replace` now resolve the link once and run the
+  allowed-dirs check, the locked read, the write, the backup and the reported
+  `target_written` against that one resolved target, so a mid-edit swap cannot
+  move the write; a read error still names the path the caller supplied, and a
+  regular file's edit is unchanged.
 
 ## [1.1.3] - 2026-12-03
 
