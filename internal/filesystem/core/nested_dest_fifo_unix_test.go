@@ -40,6 +40,21 @@ func nestedFIFOTrees(t *testing.T) (string, string, string) {
 	return src, dst, fifo
 }
 
+// countTreeWrites swaps copyTreeFile for a counter of the files a tree copy
+// writes. A rollback removes what a failed copy wrote, so the destination
+// alone cannot show whether a refusal came before the first write.
+func countTreeWrites(t *testing.T) *int {
+	t.Helper()
+	n := new(int)
+	orig := copyTreeFile
+	copyTreeFile = func(src, dst string) error {
+		*n++
+		return orig(src, dst)
+	}
+	t.Cleanup(func() { copyTreeFile = orig })
+	return n
+}
+
 func assertFIFOKept(t *testing.T, fifo string) {
 	t.Helper()
 	if info, err := os.Lstat(fifo); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
@@ -58,9 +73,13 @@ func assertRefusalNames(t *testing.T, err error, path string) {
 // before the FIFO nor the one after it reaches the destination.
 func TestCopyFileDirectoryRefusesANestedDestinationFIFOBeforeWriting(t *testing.T) {
 	src, dst, fifo := nestedFIFOTrees(t)
+	writes := countTreeWrites(t)
 
 	_, err := CopyFile(CopyFileOptions{Source: src, Destination: dst})
 	assertRefusalNames(t, err, fifo)
+	if *writes != 0 {
+		t.Errorf("the copy wrote %d file(s) before refusing", *writes)
+	}
 	assertFIFOKept(t, fifo)
 	for _, f := range []string{"a.txt", "z.txt"} {
 		if _, err := os.Lstat(filepath.Join(dst, f)); !os.IsNotExist(err) {
@@ -77,9 +96,13 @@ func TestMoveFileFallbackRefusesANestedDestinationFIFO(t *testing.T) {
 	orig := renamePath
 	renamePath = func(string, string) error { return syscall.EXDEV }
 	t.Cleanup(func() { renamePath = orig })
+	writes := countTreeWrites(t)
 
 	_, err := MoveFile(MoveFileOptions{Source: src, Destination: dst})
 	assertRefusalNames(t, err, fifo)
+	if *writes != 0 {
+		t.Errorf("the move wrote %d file(s) before refusing", *writes)
+	}
 	assertFIFOKept(t, fifo)
 	for _, f := range []string{"a.txt", filepath.Join("sub", "pipe"), "z.txt"} {
 		if _, err := os.Stat(filepath.Join(src, f)); err != nil {
