@@ -872,3 +872,70 @@ func TestSetupFinalMoveCannotEscapeAfterTheLastRecheck(t *testing.T) {
 	assertNothingWritten(t, moved) // neither settings.json nor the temporary file
 	assertNothingWritten(t, outside, "moved")
 }
+
+// Epic 45 T2: after a directory swap, the rooted remove refuses to follow the
+// escaping symlink. Falling back to os.Remove on the old absolute path follows
+// that same symlink and unlinks the temporary file outside the project. Setup
+// must instead report the leftover by name and keep the failed-write exit.
+func TestSetupReportsLeftoverWhenRootedTempRemoveIsRefused(t *testing.T) {
+	dir, _ := setupProject(t)
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	moved := filepath.Join(outside, "moved")
+	claude := filepath.Join(real, ".claude")
+	tempName := ""
+
+	prevSwap := beforeRootRename
+	beforeRootRename = func() {
+		entries, err := os.ReadDir(claude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), ".settings.json.tmp-") {
+				tempName = entry.Name()
+			}
+		}
+		if tempName == "" {
+			t.Fatal("the temporary settings file was not created")
+		}
+		if err := os.Rename(claude, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(moved, claude); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { beforeRootRename = prevSwap })
+
+	prevRename := renameFile
+	renameFile = func(root *os.Root, from, to string) error { return errors.New("disk full") }
+	t.Cleanup(func() { renameFile = prevRename })
+
+	doc, code := runSetupJSON(t)
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if doc.Success {
+		t.Error("success is true after the write and rooted cleanup failed")
+	}
+	if got := statusOf(doc, setupSettingsRel); got != "failed" {
+		t.Errorf("settings.json reported %q, want failed", got)
+	}
+	for _, f := range doc.Files {
+		if f.Path == setupSettingsRel {
+			if !strings.Contains(f.Error, "disk full") {
+				t.Errorf("settings.json error = %q, want the write failure", f.Error)
+			}
+			if !strings.Contains(f.Error, tempName) {
+				t.Errorf("settings.json error = %q, want leftover temporary file %q named", f.Error, tempName)
+			}
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(moved, tempName)); err != nil {
+		t.Errorf("leftover temporary file outside the project was unlinked: %v", err)
+	}
+}
