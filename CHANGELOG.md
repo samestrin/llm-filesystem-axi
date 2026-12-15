@@ -85,6 +85,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `os.Root`, so swapping a directory for a symlink after the last path check
   cannot send a settings, skill, hooks or plugin file outside the project; the
   write is refused instead.
+- **`setup` no longer unlinks through a swapped directory during cleanup.** If
+  the rooted temporary-file removal is refused, the path-based fallback could
+  follow the new symlink and unlink that file outside the project. Cleanup now
+  stays inside the held project root, and the failed setup names the leftover
+  temporary file by name while retaining exit `1`.
 
 ## [1.1.3] - 2026-12-03
 

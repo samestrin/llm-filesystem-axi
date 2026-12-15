@@ -398,7 +398,8 @@ func applySetup(dir string, plans []setupPlan, dryRun bool) setupResult {
 // before the move, so the directory is verified once more immediately before
 // it. The move itself is relative to the held root (debt 9e3e7b46cd68bbce),
 // closing the remaining check-to-use window rather than trusting a path that
-// can change underneath it.
+// can change underneath it. Cleanup also uses only that root: if a swap makes
+// removal fail, the error names the leftover temporary file.
 func writeFileByRename(dir, path string, content []byte, mode fs.FileMode) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -433,23 +434,20 @@ func writeFileByRename(dir, path string, content []byte, mode fs.FileMode) error
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
-	name := filepath.Join(filepath.Dir(path), filepath.Base(tmpRel))
-	removeTemp := func() {
+	removeTemp := func(cause error) error {
 		if err := root.Remove(tmpRel); err != nil {
-			// A swapped parent makes the rooted cleanup refuse too. The temporary
-			// file is still ours, so remove that exact file through the old path.
-			_ = os.Remove(name)
+			return fmt.Errorf("write %s: %w; temporary file %s was not removed: %v", path, cause, filepath.Base(tmpRel), err)
 		}
+		return fmt.Errorf("write %s: %w", path, cause)
 	}
 	afterTempFileCreate()
 	// The re-check: the directory the rename will land in is the directory the
 	// temporary file just went into. If a component of it was swapped for a
-	// symlink leading out of the project since the plan, refuse now, and the
-	// cleanup below takes the temporary file with it.
+	// symlink leading out of the project since the plan, refuse now and attempt
+	// rooted cleanup, reporting the temporary file if it cannot be removed.
 	if err := checkInsideProject(dir, filepath.Dir(path)); err != nil {
 		_ = tmp.Close()
-		removeTemp()
-		return fmt.Errorf("write %s: %w", path, err)
+		return removeTemp(err)
 	}
 	_, err = tmp.Write(content)
 	if err == nil {
@@ -465,8 +463,8 @@ func writeFileByRename(dir, path string, content []byte, mode fs.FileMode) error
 		beforeFinalMove()
 		// The guard: writing, syncing and closing the temporary file took time
 		// in which a directory could have been swapped for a symlink, so verify
-		// again immediately before the move. On a refusal, the cleanup below
-		// follows the same link to the temporary file and takes it away.
+		// again immediately before the move. Cleanup stays relative to the root
+		// and reports a leftover instead of following that link.
 		err = checkInsideProject(dir, filepath.Dir(path))
 	}
 	if err == nil {
@@ -474,8 +472,7 @@ func writeFileByRename(dir, path string, content []byte, mode fs.FileMode) error
 		err = renameFile(root, tmpRel, rel)
 	}
 	if err != nil {
-		removeTemp()
-		return fmt.Errorf("write %s: %w", path, err)
+		return removeTemp(err)
 	}
 	return nil
 }
