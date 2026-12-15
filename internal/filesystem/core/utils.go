@@ -423,6 +423,27 @@ func checkTreeDest(src, dst string, allowedDirs []string) error {
 	})
 }
 
+// checkTreeDestRegular refuses a tree copy when a path it would write already
+// holds a pipe, socket or device. The copy renamed over one and reported
+// success (epic 43). It runs before anything is written, and names the first
+// such path.
+func checkTreeDestRegular(src, dst string) error {
+	real, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		return nil // the operation itself reports the unreadable source
+	}
+	return filepath.Walk(real, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(real, p)
+		if err != nil {
+			return nil
+		}
+		return refuseNonRegularDest(filepath.Join(dst, rel))
+	})
+}
+
 // IsWithin reports whether path is dir or below it. Both must be clean and
 // absolute; nothing is resolved here.
 func IsWithin(path, dir string) bool {

@@ -116,6 +116,9 @@ func CopyFile(opts CopyFileOptions) (*FileOpResult, error) {
 		if err := checkTreeDest(srcPath, dstPath, opts.AllowedDirs); err != nil {
 			return nil, err
 		}
+		if err := checkTreeDestRegular(srcPath, dstPath); err != nil {
+			return nil, err
+		}
 	}
 
 	// Create destination directory if needed. A copy that then fails removes
@@ -286,6 +289,11 @@ func copyDirTracked(src, dst string, rec *copyRecord) error {
 			if lerr != nil && !os.IsNotExist(lerr) {
 				return lerr
 			}
+			// The preflight's backstop: a pipe, socket or device that
+			// appeared since is refused, not renamed over.
+			if err := refuseNonRegularDest(dstPath); err != nil {
+				return err
+			}
 			if err := copyTreeFile(srcPath, dstPath); err != nil {
 				return err
 			}
@@ -429,6 +437,10 @@ func MoveFile(opts MoveFileOptions) (*FileOpResult, error) {
 			}
 		} else if srcInfo.IsDir() {
 			if err := checkTreeRegular(srcPath); err != nil {
+				removeCreatedDirs(created)
+				return nil, err
+			}
+			if err := checkTreeDestRegular(srcPath, dstPath); err != nil {
 				removeCreatedDirs(created)
 				return nil, err
 			}

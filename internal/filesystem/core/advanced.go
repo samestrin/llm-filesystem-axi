@@ -1106,6 +1106,12 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 				return nil
 			}
 			if !opts.DryRun {
+				// copyFile renames over a pipe, socket or device at the
+				// destination; it is refused as this entry's failure (epic 43).
+				if rErr := refuseNonRegularDest(dstPath); rErr != nil {
+					note(relPath, rErr)
+					return nil
+				}
 				// copyFile takes (src, dst). This passed (dst, src), so it
 				// opened a destination that did not exist yet and failed.
 				if cpErr := copyFile(path, dstPath); cpErr != nil {
