@@ -239,12 +239,29 @@ func lockEdit(lockPath string) (unlock func(), lockNote string) {
 	return unlock, strings.Replace(note, "append lock not taken", "edit lock not taken", 1)
 }
 
+// showEditErrorAt keeps a resolved target's read error worded as the path the
+// caller supplied. The read itself stays on target, so this does not re-open a
+// link-swap window to preserve a diagnostic.
+func showEditErrorAt(err error, target, shown string) error {
+	if err == nil || target == shown {
+		return err
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		cloned := *pathErr
+		cloned.Path = shown
+		return &cloned
+	}
+	return err
+}
+
 // modifyEditFile serializes the whole read-transform-write critical section on
-// the same parent-directory lock as appends. The transform returns write=false
-// for previews and unchanged content. It runs with the lock held, so backup
-// creation belongs in it and must not take another lock: flocking a second
-// descriptor for the same directory in this process would block.
-func modifyEditFile(path string, transform func(content string) (newContent string, write bool, err error)) (inPlace, lockNote string, err error) {
+// the same parent-directory lock as appends. shown is the caller's path; path
+// is the resolved target used for every read and write. The transform returns
+// write=false for previews and unchanged content. It runs with the lock held,
+// so backup creation belongs in it and must not take another lock: flocking a
+// second descriptor for the same directory in this process would block.
+func modifyEditFile(shown, path string, transform func(content string) (newContent string, write bool, err error)) (inPlace, lockNote string, err error) {
 	lockPath := path
 	if resolved, resolveErr := ResolvePath(path); resolveErr == nil {
 		lockPath = resolved
@@ -254,7 +271,7 @@ func modifyEditFile(path string, transform func(content string) (newContent stri
 
 	content, err := readReplaceFile(path)
 	if err != nil {
-		return "", lockNote, fmt.Errorf("failed to read file: %w", err)
+		return "", lockNote, fmt.Errorf("failed to read file: %w", showEditErrorAt(err, path, shown))
 	}
 	newContent, write, err := transform(string(content))
 	if err != nil {
@@ -271,7 +288,9 @@ func modifyEditFile(path string, transform func(content string) (newContent stri
 }
 
 // modifyEditFileIfChanged is modifyEditFile for search-and-replace, which
-// reads far more files than it writes. It reads and runs the transform
+// reads far more files than it writes. shown names the caller's path in read
+// errors, while path is the resolved target read and written. It reads and runs
+// the transform
 // unlocked, and takes the lock only when the transform asks to write. Under
 // the lock it re-reads the file: if another writer changed it since, the
 // transform runs again on the fresh content and that result is the one
@@ -279,10 +298,10 @@ func modifyEditFile(path string, transform func(content string) (newContent stri
 // the result was computed from and the transform's output, so the caller
 // reports what was written, not what was first read. A transform that does
 // not write takes no lock and has no lock note.
-func modifyEditFileIfChanged(path string, transform func(content string) (newContent string, write bool, err error)) (content, newContent, inPlace, lockNote string, err error) {
+func modifyEditFileIfChanged(shown, path string, transform func(content string) (newContent string, write bool, err error)) (content, newContent, inPlace, lockNote string, err error) {
 	first, err := readReplaceFile(path)
 	if err != nil {
-		return "", "", "", "", fmt.Errorf("failed to read file: %w", err)
+		return "", "", "", "", fmt.Errorf("failed to read file: %w", showEditErrorAt(err, path, shown))
 	}
 	content = string(first)
 	newContent, write, err := transform(content)
@@ -299,7 +318,7 @@ func modifyEditFileIfChanged(path string, transform func(content string) (newCon
 
 	fresh, err := readReplaceFile(path)
 	if err != nil {
-		return "", "", "", lockNote, fmt.Errorf("failed to read file: %w", err)
+		return "", "", "", lockNote, fmt.Errorf("failed to read file: %w", showEditErrorAt(err, path, shown))
 	}
 	if string(fresh) != content {
 		content = string(fresh)
@@ -349,10 +368,6 @@ func resolveEditTarget(path, shown string, allowedDirs []string) (target string,
 	if len(allowedDirs) > 0 && !withinAllowed(target, allowedDirs) {
 		return "", false, usageErrorf("symlink %q resolves to %q, which is outside the allowed directories", shown, target)
 	}
-	info, statErr := os.Stat(target)
-	if statErr != nil || !info.Mode().IsRegular() {
-		return path, false, nil
-	}
 	return target, true, nil
 }
 
@@ -400,7 +415,7 @@ func EditBlock(opts EditBlockOptions) (*EditResult, error) {
 	}
 
 	replacements := 0
-	inPlace, lockNote, err := modifyEditFile(target, func(content string) (string, bool, error) {
+	inPlace, lockNote, err := modifyEditFile(normalizedPath, target, func(content string) (string, bool, error) {
 		newContent, n, err := replaceMatches(content, opts.OldString, opts.NewString, opts.ReplaceAll, 0, "old_string")
 		if err != nil {
 			return "", false, err
@@ -471,7 +486,7 @@ func EditBlocks(opts EditBlocksOptions) (*EditResult, error) {
 	changes := 0
 	unmatched := 0
 	replacements := 0
-	inPlace, lockNote, err := modifyEditFile(target, func(contentStr string) (string, bool, error) {
+	inPlace, lockNote, err := modifyEditFile(normalizedPath, target, func(contentStr string) (string, bool, error) {
 		if len(opts.Edits) == 0 {
 			return "", false, usageErrorf("edits is required")
 		}
@@ -578,7 +593,7 @@ func SafeEdit(opts SafeEditOptions) (*EditResult, error) {
 
 	result := &EditResult{Path: normalizedPath, Success: true, Changes: 1, DryRun: opts.DryRun}
 	markSymlink(result, target, symlink)
-	inPlace, lockNote, err := modifyEditFile(target, func(contentStr string) (string, bool, error) {
+	inPlace, lockNote, err := modifyEditFile(normalizedPath, target, func(contentStr string) (string, bool, error) {
 		// Refused before the dry-run return too: a preview of a first-match edit
 		// previews an edit the tool must not make.
 		newContent, n, err := replaceMatches(contentStr, opts.OldString, opts.NewString, opts.ReplaceAll, 0, "old_string")
@@ -599,7 +614,7 @@ func SafeEdit(opts SafeEditOptions) (*EditResult, error) {
 		// Create backup if requested. A requested backup that failed must refuse
 		// the edit: applying it would leave the caller without their safety copy.
 		if opts.Backup {
-			backupPath, err := createEditBackup(normalizedPath)
+			backupPath, err := createEditBackupFrom(normalizedPath, target)
 			if err != nil {
 				return "", false, fmt.Errorf("failed to create backup: %w", err)
 			}
@@ -631,14 +646,20 @@ func SafeEdit(opts SafeEditOptions) (*EditResult, error) {
 }
 
 func createEditBackup(path string) (string, error) {
+	return createEditBackupFrom(path, path)
+}
+
+// createEditBackupFrom names the backup after the caller's path but takes its
+// bytes and mode from the same resolved target the edit writes.
+func createEditBackupFrom(path, target string) (string, error) {
 	timestamp := time.Now().Format("20060102_150405")
 	backupPath := fmt.Sprintf("%s.bak.%s", path, timestamp)
 
-	info, err := os.Stat(path)
+	info, err := os.Stat(target)
 	if err != nil {
 		return "", err
 	}
-	content, err := os.ReadFile(path)
+	content, err := os.ReadFile(target)
 	if err != nil {
 		return "", err
 	}
@@ -686,7 +707,7 @@ func EditFile(opts EditFileOptions) (*EditResult, error) {
 		return nil, err
 	}
 
-	inPlace, lockNote, err := modifyEditFile(target, func(fileContent string) (string, bool, error) {
+	inPlace, lockNote, err := modifyEditFile(normalizedPath, target, func(fileContent string) (string, bool, error) {
 		lines := strings.Split(fileContent, "\n")
 
 		switch opts.Operation {
@@ -880,7 +901,7 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 		// is listed, not dropped (f048dffc).
 		binary, err := isBinaryFile(target)
 		if err != nil {
-			skipped = append(skipped, SkippedFile{Path: filePath, Reason: skipReason(err)})
+			skipped = append(skipped, SkippedFile{Path: filePath, Reason: skipReason(showEditErrorAt(err, target, filePath))})
 			return nil
 		}
 		if binary {
@@ -889,7 +910,7 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 
 		// A link to a regular file, in the tree or outside it, is written
 		// through, so its entry names the file that changed (epic 37 T3).
-		contentStr, newContent, inPlace, lockNote, err := modifyEditFileIfChanged(target, func(content string) (string, bool, error) {
+		contentStr, newContent, inPlace, lockNote, err := modifyEditFileIfChanged(filePath, target, func(content string) (string, bool, error) {
 			newContent := replaceFn(content)
 			if content == newContent {
 				return newContent, false, nil
@@ -1050,7 +1071,7 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 	editResults := make([]EditOpResult, 0, len(opts.Edits))
 	var backupPath *string
 	newContent := ""
-	inPlace, lockNote, err := modifyEditFile(target, func(contentStr string) (string, bool, error) {
+	inPlace, lockNote, err := modifyEditFile(normalizedPath, target, func(contentStr string) (string, bool, error) {
 		if len(opts.Edits) == 0 {
 			return "", false, usageErrorf("edits is required")
 		}
@@ -1174,7 +1195,7 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 		}
 
 		if opts.Backup {
-			bp, err := createEditBackup(normalizedPath)
+			bp, err := createEditBackupFrom(normalizedPath, target)
 			if err != nil {
 				return "", false, fmt.Errorf("failed to create backup: %w", err)
 			}
