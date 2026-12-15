@@ -100,6 +100,26 @@ func assertNothingWritten(t *testing.T, dir string, keep ...string) {
 	}
 }
 
+// assertOnlyTempLeftover checks that a refused rooted cleanup neither unlinked
+// through a swapped path nor hid the file it could not remove.
+func assertOnlyTempLeftover(t *testing.T, dir string, writeErr error, targetBase string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("%s contains %d entries, want only the leftover temporary file", dir, len(entries))
+	}
+	name := entries[0].Name()
+	if !strings.HasPrefix(name, "."+targetBase+".tmp-") {
+		t.Errorf("leftover = %q, want a temporary file for %s", name, targetBase)
+	}
+	if !strings.Contains(writeErr.Error(), name) {
+		t.Errorf("error = %q, want leftover temporary file %q named", writeErr, name)
+	}
+}
+
 // sessionStartCommands lists every SessionStart hook command in a settings file.
 func sessionStartCommands(t *testing.T, settings string) []string {
 	t.Helper()
@@ -751,8 +771,8 @@ func TestSetupRefusesToReplaceASymlinkedTargetFile(t *testing.T) {
 // outside the project while every check had passed. writeFileByRename now
 // re-checks after creating the temporary file, because that file's directory is
 // where the rename will land. The afterTempFileCreate seam schedules the swap
-// after root.OpenFile but before that re-check: the guard must refuse, remove
-// the temporary file, and write nothing on either side.
+// after root.OpenFile but before that re-check: the guard must refuse, write
+// no settings file, and report the temporary file that rooted cleanup cannot remove.
 func TestSetupRechecksTheWriteDirectoryAfterCreatingTheTempFile(t *testing.T) {
 	dir, _ := setupProject(t)
 	real, err := filepath.EvalSymlinks(dir)
@@ -795,7 +815,7 @@ func TestSetupRechecksTheWriteDirectoryAfterCreatingTheTempFile(t *testing.T) {
 	if !strings.Contains(err.Error(), "outside") {
 		t.Errorf("error = %q, want it to name the escape", err.Error())
 	}
-	assertNothingWritten(t, moved) // includes the temporary file
+	assertOnlyTempLeftover(t, moved, err, "settings.json")
 	assertNothingWritten(t, outside, "moved")
 }
 
@@ -806,8 +826,8 @@ func TestSetupRechecksTheWriteDirectoryAfterCreatingTheTempFile(t *testing.T) {
 // (with the temporary file in it) is moved outside and replaced by a symlink to
 // where it went, so a plain move would follow the link and put settings.json
 // outside. The guard re-verifies the directory immediately before the move; it
-// must refuse, name the escape, and leave nothing behind outside — neither
-// settings.json nor the temporary file.
+// must refuse, name the escape and the temporary file left by rooted cleanup,
+// and never unlink through the swapped path.
 func TestSetupRefusesADirectorySwappedForASymlinkBeforeTheFinalMove(t *testing.T) {
 	dir, _ := setupProject(t)
 	real, err := filepath.EvalSymlinks(dir)
@@ -836,14 +856,14 @@ func TestSetupRefusesADirectorySwappedForASymlinkBeforeTheFinalMove(t *testing.T
 	if !strings.Contains(err.Error(), "outside the working directory") {
 		t.Errorf("error = %q, want it to name the escape", err.Error())
 	}
-	assertNothingWritten(t, moved) // neither settings.json nor the temporary file
+	assertOnlyTempLeftover(t, moved, err, "settings.json")
 	assertNothingWritten(t, outside, "moved")
 }
 
 // Debt 9e3e7b46cd68bbce: the last check and the final move were separate
 // operations on a path, so a directory swapped between them sent the completed
-// file outside the project. This schedules that swap after the last check; only
-// a rename through the held project root can refuse the escape.
+// file outside the project. This schedules that swap after the last check; the
+// rooted rename and cleanup refuse the escape, and the leftover must be named.
 func TestSetupFinalMoveCannotEscapeAfterTheLastRecheck(t *testing.T) {
 	dir, _ := setupProject(t)
 	real, err := filepath.EvalSymlinks(dir)
@@ -869,7 +889,7 @@ func TestSetupFinalMoveCannotEscapeAfterTheLastRecheck(t *testing.T) {
 	if err == nil {
 		t.Fatal("the final move succeeded after .claude was swapped for a symlink out of the project")
 	}
-	assertNothingWritten(t, moved) // neither settings.json nor the temporary file
+	assertOnlyTempLeftover(t, moved, err, "settings.json")
 	assertNothingWritten(t, outside, "moved")
 }
 
