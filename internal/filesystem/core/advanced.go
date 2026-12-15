@@ -946,6 +946,11 @@ type SyncDirectoriesOptions struct {
 // is a sample of what would be written.
 const maxPlannedPaths = 100
 
+// Test hooks put a source change after the replacement gate and inject an
+// error into the destination recheck without depending on scheduler timing.
+var syncReplacementGate = syncReplacements
+var syncDestinationLstat = os.Lstat
+
 // SyncResult represents sync result.
 //
 // DryRun is the discriminator, and it carries the same field names in both
@@ -1017,7 +1022,7 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 		return nil, err
 	}
 	if !opts.DryRun && !opts.Confirm {
-		if n, sample := syncReplacements(normalizedSrc, normalizedDst); n > 0 {
+		if n, sample := syncReplacementGate(normalizedSrc, normalizedDst); n > 0 {
 			return nil, &UsageError{
 				msg: fmt.Sprintf("sync would replace %d existing file(s) in the destination (%s), which requires --confirm",
 					n, strings.Join(sample, ", ")),
