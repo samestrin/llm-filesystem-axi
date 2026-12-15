@@ -336,35 +336,24 @@ func fileMode(info fs.FileInfo) fs.FileMode {
 	return info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
 }
 
-// editSymlinkTarget names the file an edit through a final symlink changes,
-// resolved before the edit as a write does. A link that cannot be resolved
-// cannot be read either, so its error is left to the edit, which reports it as
-// it always has; a dangling link's read error is unchanged for the same reason.
-func editSymlinkTarget(path string) (target string, symlink bool) {
-	target, symlink, err := resolveWriteSymlink(path)
-	if err != nil {
-		return "", false
-	}
-	return target, symlink
-}
-
-// refuseLinkOutside refuses an edit through a final symlink whose target,
-// resolved as a write resolves it, is outside the allowed dirs. The check on
-// the link's own path refused it too, but named only the link, so a caller
-// could not see that it led outside or where (epic 37 T4). shown is the path as
-// the caller gave it. A link that cannot be resolved is left to ValidatePath.
-func refuseLinkOutside(path, shown string, allowedDirs []string) error {
-	if len(allowedDirs) == 0 {
-		return nil
-	}
-	target, symlink, err := resolveWriteSymlink(path)
+// resolveEditTarget returns the one path an edit reads, checks and writes. For
+// a final symlink that is its resolved target, so retargeting the link later
+// cannot move the write away from target_written or past the allowed-dirs
+// check. shown is the path as the caller gave it. A link that cannot be
+// resolved is left to the edit's read, preserving its existing error.
+func resolveEditTarget(path, shown string, allowedDirs []string) (target string, symlink bool, err error) {
+	target, symlink, err = resolveWriteSymlink(path)
 	if err != nil || !symlink {
-		return nil
+		return path, false, nil
 	}
-	if ValidatePath(target, allowedDirs) != nil {
-		return usageErrorf("symlink %q resolves to %q, which is outside the allowed directories", shown, target)
+	if len(allowedDirs) > 0 && !withinAllowed(target, allowedDirs) {
+		return "", false, usageErrorf("symlink %q resolves to %q, which is outside the allowed directories", shown, target)
 	}
-	return nil
+	info, statErr := os.Stat(target)
+	if statErr != nil || !info.Mode().IsRegular() {
+		return path, false, nil
+	}
+	return target, true, nil
 }
 
 // markSymlink records on result that the edit went through a link to target.
@@ -399,19 +388,19 @@ func EditBlock(opts EditBlockOptions) (*EditResult, error) {
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 
-	if err := refuseLinkOutside(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+	target, symlink, err := resolveEditTarget(normalizedPath, opts.Path, opts.AllowedDirs)
+	if err != nil {
 		return nil, err
 	}
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
-	if err := refuseEditThroughHardLinks(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+	if err := refuseEditThroughHardLinks(target, opts.Path, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
 
-	target, symlink := editSymlinkTarget(normalizedPath)
 	replacements := 0
-	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(content string) (string, bool, error) {
+	inPlace, lockNote, err := modifyEditFile(target, func(content string) (string, bool, error) {
 		newContent, n, err := replaceMatches(content, opts.OldString, opts.NewString, opts.ReplaceAll, 0, "old_string")
 		if err != nil {
 			return "", false, err
@@ -468,21 +457,21 @@ func EditBlocks(opts EditBlocksOptions) (*EditResult, error) {
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 
-	if err := refuseLinkOutside(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+	target, symlink, err := resolveEditTarget(normalizedPath, opts.Path, opts.AllowedDirs)
+	if err != nil {
 		return nil, err
 	}
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
-	if err := refuseEditThroughHardLinks(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+	if err := refuseEditThroughHardLinks(target, opts.Path, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
 
-	target, symlink := editSymlinkTarget(normalizedPath)
 	changes := 0
 	unmatched := 0
 	replacements := 0
-	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(contentStr string) (string, bool, error) {
+	inPlace, lockNote, err := modifyEditFile(target, func(contentStr string) (string, bool, error) {
 		if len(opts.Edits) == 0 {
 			return "", false, usageErrorf("edits is required")
 		}
@@ -576,20 +565,20 @@ func SafeEdit(opts SafeEditOptions) (*EditResult, error) {
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 
-	if err := refuseLinkOutside(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+	target, symlink, err := resolveEditTarget(normalizedPath, opts.Path, opts.AllowedDirs)
+	if err != nil {
 		return nil, err
 	}
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
-	if err := refuseEditThroughHardLinks(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+	if err := refuseEditThroughHardLinks(target, opts.Path, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
 
 	result := &EditResult{Path: normalizedPath, Success: true, Changes: 1, DryRun: opts.DryRun}
-	target, symlink := editSymlinkTarget(normalizedPath)
 	markSymlink(result, target, symlink)
-	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(contentStr string) (string, bool, error) {
+	inPlace, lockNote, err := modifyEditFile(target, func(contentStr string) (string, bool, error) {
 		// Refused before the dry-run return too: a preview of a first-match edit
 		// previews an edit the tool must not make.
 		newContent, n, err := replaceMatches(contentStr, opts.OldString, opts.NewString, opts.ReplaceAll, 0, "old_string")
@@ -686,18 +675,18 @@ func EditFile(opts EditFileOptions) (*EditResult, error) {
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 
-	if err := refuseLinkOutside(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+	target, symlink, err := resolveEditTarget(normalizedPath, opts.Path, opts.AllowedDirs)
+	if err != nil {
 		return nil, err
 	}
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
-	if err := refuseEditThroughHardLinks(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+	if err := refuseEditThroughHardLinks(target, opts.Path, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
 
-	target, symlink := editSymlinkTarget(normalizedPath)
-	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(fileContent string) (string, bool, error) {
+	inPlace, lockNote, err := modifyEditFile(target, func(fileContent string) (string, bool, error) {
 		lines := strings.Split(fileContent, "\n")
 
 		switch opts.Operation {
@@ -798,7 +787,8 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 
-	if err := refuseLinkOutside(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+	rootTarget, rootSymlink, err := resolveEditTarget(normalizedPath, opts.Path, opts.AllowedDirs)
+	if err != nil {
 		return nil, err
 	}
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
@@ -871,9 +861,15 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 
 		// A link whose target is outside the allowed directories is listed and
 		// left alone, before the target is opened: the root passing the check
-		// says nothing about where a link below it leads (epic 37 T4).
-		if info.Mode()&os.ModeSymlink != 0 {
-			if err := refuseLinkOutside(filePath, filePath, opts.AllowedDirs); err != nil {
+		// says nothing about where a link below it leads (epic 37 T4). Reuse the
+		// root's resolution when the walk was started on the link itself.
+		target := filePath
+		symlink := false
+		if filePath == normalizedPath {
+			target, symlink = rootTarget, rootSymlink
+		} else if info.Mode()&os.ModeSymlink != 0 {
+			target, symlink, err = resolveEditTarget(filePath, filePath, opts.AllowedDirs)
+			if err != nil {
 				reason := strings.TrimPrefix(skipReason(err), fmt.Sprintf("symlink %q ", filePath))
 				skipped = append(skipped, SkippedFile{Path: filePath, Reason: reason})
 				return nil
@@ -882,7 +878,7 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 
 		// A binary file is a silent policy skip; a file it cannot open or read
 		// is listed, not dropped (f048dffc).
-		binary, err := isBinaryFile(filePath)
+		binary, err := isBinaryFile(target)
 		if err != nil {
 			skipped = append(skipped, SkippedFile{Path: filePath, Reason: skipReason(err)})
 			return nil
@@ -893,12 +889,7 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 
 		// A link to a regular file, in the tree or outside it, is written
 		// through, so its entry names the file that changed (epic 37 T3).
-		var target string
-		var symlink bool
-		if info.Mode()&os.ModeSymlink != 0 {
-			target, symlink = editSymlinkTarget(filePath)
-		}
-		contentStr, newContent, inPlace, lockNote, err := modifyEditFileIfChanged(filePath, func(content string) (string, bool, error) {
+		contentStr, newContent, inPlace, lockNote, err := modifyEditFileIfChanged(target, func(content string) (string, bool, error) {
 			newContent := replaceFn(content)
 			if content == newContent {
 				return newContent, false, nil
@@ -908,7 +899,7 @@ func SearchAndReplace(opts SearchReplaceOptions) (*SearchReplaceResult, error) {
 			// directories, is skipped like any file it cannot write (EST-8805).
 			// Checked after the match, so only a file it would have changed is
 			// listed.
-			if err := refuseEditThroughHardLinks(filePath, filePath, opts.AllowedDirs); err != nil {
+			if err := refuseEditThroughHardLinks(target, filePath, opts.AllowedDirs); err != nil {
 				return "", false, err
 			}
 			return newContent, !opts.DryRun, nil
@@ -1041,17 +1032,17 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 		return nil, fmt.Errorf("invalid path: %w", err)
 	}
 
-	if err := refuseLinkOutside(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+	target, symlink, err := resolveEditTarget(normalizedPath, opts.Path, opts.AllowedDirs)
+	if err != nil {
 		return nil, err
 	}
 	if err := ValidatePath(normalizedPath, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
-	if err := refuseEditThroughHardLinks(normalizedPath, opts.Path, opts.AllowedDirs); err != nil {
+	if err := refuseEditThroughHardLinks(target, opts.Path, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
 
-	target, symlink := editSymlinkTarget(normalizedPath)
 	originalLines := 0
 	totalChanges := 0
 	successfulEdits := 0
@@ -1059,7 +1050,7 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 	editResults := make([]EditOpResult, 0, len(opts.Edits))
 	var backupPath *string
 	newContent := ""
-	inPlace, lockNote, err := modifyEditFile(normalizedPath, func(contentStr string) (string, bool, error) {
+	inPlace, lockNote, err := modifyEditFile(target, func(contentStr string) (string, bool, error) {
 		if len(opts.Edits) == 0 {
 			return "", false, usageErrorf("edits is required")
 		}
@@ -1197,7 +1188,7 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 	}
 
 	// Get final file info
-	finalInfo, _ := os.Stat(normalizedPath)
+	finalInfo, _ := os.Stat(target)
 	var finalSize int64
 	if finalInfo != nil {
 		finalSize = finalInfo.Size()
