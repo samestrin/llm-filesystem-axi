@@ -946,6 +946,11 @@ type SyncDirectoriesOptions struct {
 // is a sample of what would be written.
 const maxPlannedPaths = 100
 
+// Test hooks put a source change after the replacement gate and inject an
+// error into the destination recheck without depending on scheduler timing.
+var syncReplacementGate = syncReplacements
+var syncDestinationLstat = os.Lstat
+
 // SyncResult represents sync result.
 //
 // DryRun is the discriminator, and it carries the same field names in both
@@ -1017,7 +1022,7 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 		return nil, err
 	}
 	if !opts.DryRun && !opts.Confirm {
-		if n, sample := syncReplacements(normalizedSrc, normalizedDst); n > 0 {
+		if n, sample := syncReplacementGate(normalizedSrc, normalizedDst); n > 0 {
 			return nil, &UsageError{
 				msg: fmt.Sprintf("sync would replace %d existing file(s) in the destination (%s), which requires --confirm",
 					n, strings.Join(sample, ", ")),
@@ -1112,9 +1117,26 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 					note(relPath, rErr)
 					return nil
 				}
+				// The replacement gate predates this walk, so a source whose type changed
+				// can reach the copy with a destination the gate never counted. Recheck
+				// after the source is opened. This mitigates the race but is not an atomic
+				// guarantee: a destination can still appear before the final rename.
+				var recheck func() error
+				if !opts.Confirm {
+					recheck = func() error {
+						_, err := syncDestinationLstat(dstPath)
+						if err == nil {
+							return fmt.Errorf("destination %s already exists; replacing it requires --confirm", dstPath)
+						}
+						if !os.IsNotExist(err) {
+							return fmt.Errorf("cannot recheck destination %s: %w", dstPath, err)
+						}
+						return nil
+					}
+				}
 				// copyFile takes (src, dst). This passed (dst, src), so it
 				// opened a destination that did not exist yet and failed.
-				if cpErr := copyFile(path, dstPath); cpErr != nil {
+				if cpErr := copyFileWithGuard(path, dstPath, recheck); cpErr != nil {
 					note(relPath, cpErr)
 					return nil
 				}

@@ -195,6 +195,12 @@ func lastLinkTarget(path string) string {
 // whatever was already at the destination and left nothing to recover. A rename
 // either replaces the destination completely or not at all.
 func copyFile(src, dst string) error {
+	return copyFileWithGuard(src, dst, nil)
+}
+
+// copyFileWithGuard runs guard after opening the source and before writing
+// anything at the destination.
+func copyFileWithGuard(src, dst string, guard func() error) error {
 	// The guarded open refuses anything but a regular file: a FIFO would block
 	// here waiting for a writer, and a symlink to a directory arrives classed as
 	// a file because os.ReadDir does not follow links.
@@ -203,6 +209,12 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	defer srcFile.Close()
+
+	if guard != nil {
+		if err := guard(); err != nil {
+			return err
+		}
+	}
 
 	srcInfo, err := srcFile.Stat()
 	if err != nil {
