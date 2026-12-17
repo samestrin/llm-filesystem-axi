@@ -52,7 +52,7 @@ func GetDiskUsage(opts DiskUsageOptions) (*DiskUsageResult, error) {
 	}
 
 	var totalSize int64
-	var totalFiles, totalDirs int
+	var totalFiles, totalDirs, symlinks int
 	var skipped SkipReport
 
 	err = filepath.Walk(normalizedPath, func(path string, info os.FileInfo, walkErr error) error {
@@ -66,6 +66,10 @@ func GetDiskUsage(opts DiskUsageOptions) (*DiskUsageResult, error) {
 			if info != nil && info.IsDir() {
 				totalDirs++
 			}
+			return nil
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			symlinks++
 			return nil
 		}
 		if info.IsDir() {
@@ -87,6 +91,7 @@ func GetDiskUsage(opts DiskUsageOptions) (*DiskUsageResult, error) {
 		TotalFiles: totalFiles,
 		TotalDirs:  totalDirs,
 		Skipped:    skipped.report(),
+		Symlinks:   symlinks,
 	}, nil
 }
 
@@ -148,6 +153,7 @@ func FindLargeFiles(opts FindLargeFilesOptions) (*FindLargeFilesResult, error) {
 	// Empty, not nil: nothing large renders as files[0]: / [], not null.
 	files := []LargeFileInfo{}
 	var skipped SkipReport
+	var symlinks int
 
 	err = filepath.Walk(normalizedPath, func(path string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
@@ -155,6 +161,10 @@ func FindLargeFiles(opts FindLargeFilesOptions) (*FindLargeFilesResult, error) {
 				return fmt.Errorf("path is not readable: %w", walkErr)
 			}
 			skipped.add(path, walkErr)
+			return nil
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			symlinks++
 			return nil
 		}
 		if info.IsDir() {
@@ -185,11 +195,12 @@ func FindLargeFiles(opts FindLargeFilesOptions) (*FindLargeFilesResult, error) {
 	}
 
 	return &FindLargeFilesResult{
-		Path:    normalizedPath,
-		MinSize: opts.MinSize,
-		Files:   files,
-		Total:   len(files),
-		Skipped: skipped.report(),
+		Path:     normalizedPath,
+		MinSize:  opts.MinSize,
+		Files:    files,
+		Total:    len(files),
+		Skipped:  skipped.report(),
+		Symlinks: symlinks,
 	}, nil
 }
 
