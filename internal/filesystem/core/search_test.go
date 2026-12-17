@@ -740,3 +740,40 @@ func TestSearchCodeStillSearchesAnInBoundsSymlink(t *testing.T) {
 		}
 	})
 }
+
+// Epic 46 T1 review. The walk reads a link's resolved target, but the binary
+// extension list must still judge the name the caller sees: judging the
+// target's name silently dropped link.txt -> real.exe (text) as binary and
+// searched link.exe -> real.txt, which was refused by its extension before.
+func TestSearchCodeJudgesALinkByItsOwnExtension(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"real.exe", "real.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("needle\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	txtLink, exeLink := filepath.Join(dir, "link.txt"), filepath.Join(dir, "link.exe")
+	if err := os.Symlink("real.exe", txtLink); err != nil {
+		t.Skip("cannot create a symlink")
+	}
+	if err := os.Symlink("real.txt", exeLink); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, allowed := range [][]string{nil, {dir}} {
+		res, err := SearchCode(SearchCodeOptions{Path: dir, Pattern: "needle", AllowedDirs: allowed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]bool{}
+		for _, m := range res.Matches {
+			files[m.File] = true
+		}
+		if !files[txtLink] {
+			t.Errorf("allowed %v: link.txt -> real.exe was not searched: %+v", allowed, res.Matches)
+		}
+		if files[exeLink] {
+			t.Errorf("allowed %v: link.exe -> real.txt was searched despite its .exe name", allowed)
+		}
+	}
+}
