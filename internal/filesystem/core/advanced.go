@@ -30,6 +30,10 @@ type DiskUsageResult struct {
 	// Skipped lists what the walk could not read below the root. It is nil
 	// when nothing was skipped, so a clean total carries no marker.
 	Skipped *SkipReport `json:"skipped,omitempty"`
+	// Symlinks counts the links the walk left out of the totals. A link is
+	// not followed, so counting it would add the size of its target text, a
+	// file that is not there. Omitted when zero, as Skipped is.
+	Symlinks int `json:"symlinks,omitempty"`
 }
 
 // GetDiskUsage calculates disk usage for a path
@@ -107,8 +111,9 @@ type FindLargeFilesResult struct {
 	MinSize int64           `json:"min_size"`
 	Files   []LargeFileInfo `json:"files"`
 	Total   int             `json:"total"`
-	// Skipped is as in DiskUsageResult.
-	Skipped *SkipReport `json:"skipped,omitempty"`
+	// Skipped and Symlinks are as in DiskUsageResult.
+	Skipped  *SkipReport `json:"skipped,omitempty"`
+	Symlinks int         `json:"symlinks,omitempty"`
 }
 
 // FindLargeFiles finds files larger than a minimum size
