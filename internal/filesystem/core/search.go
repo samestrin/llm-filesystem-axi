@@ -370,7 +370,7 @@ func SearchCode(opts SearchCodeOptions) (*SearchCodeResult, error) {
 		}
 
 		// Skip binary files (simple heuristic)
-		binary, err := isBinaryFile(target)
+		binary, err := isBinaryFileAt(filePath, target)
 		if err != nil {
 			skipped.add(filePath, err)
 			return nil
@@ -632,8 +632,16 @@ func skipNonRegular(path string, info os.FileInfo) (skip bool, reason string) {
 // is an error, not binary: assuming binary dropped every unreadable file as if
 // it had been looked at (epic 14 T2).
 func isBinaryFile(path string) (bool, error) {
+	return isBinaryFileAt(path, path)
+}
+
+// isBinaryFileAt is isBinaryFile for a link the caller reads through its
+// resolved target: the extension list judges name, the path the caller sees,
+// and the content is read from path. Judging the target's name dropped a text
+// link.txt -> real.exe as binary and searched link.exe (epic 46 T1).
+func isBinaryFileAt(name, path string) (bool, error) {
 	// Check common binary extensions
-	ext := strings.ToLower(filepath.Ext(path))
+	ext := strings.ToLower(filepath.Ext(name))
 	binaryExts := map[string]bool{
 		".exe": true, ".dll": true, ".so": true, ".dylib": true,
 		".bin": true, ".dat": true, ".db": true, ".sqlite": true,
