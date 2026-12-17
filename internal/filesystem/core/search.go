@@ -355,8 +355,22 @@ func SearchCode(opts SearchCodeOptions) (*SearchCodeResult, error) {
 			return nil
 		}
 
+		// A link whose target is outside the allowed directories is listed and
+		// not read, with search-and-replace's reason: the root passing the
+		// check says nothing about where a link below it leads (epic 46 T1).
+		// The resolved target is what is read, so retargeting the link after
+		// the check cannot move the read past it.
+		target := filePath
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, _, err = resolveEditTarget(filePath, filePath, opts.AllowedDirs)
+			if err != nil {
+				skipped.add(filePath, errors.New(strings.TrimPrefix(skipReason(err), fmt.Sprintf("symlink %q ", filePath))))
+				return nil
+			}
+		}
+
 		// Skip binary files (simple heuristic)
-		binary, err := isBinaryFile(filePath)
+		binary, err := isBinaryFile(target)
 		if err != nil {
 			skipped.add(filePath, err)
 			return nil
@@ -371,7 +385,7 @@ func SearchCode(opts SearchCodeOptions) (*SearchCodeResult, error) {
 		// A file searchInFile could not finish still returns the matches it
 		// found before the error; they are kept and counted, and the file is
 		// listed under skipped for the part it never read.
-		fileMatches, count, err := searchInFile(filePath, searchFn, opts.ContextLines, maxResults-len(matches), mem)
+		fileMatches, count, err := searchInFile(target, searchFn, opts.ContextLines, maxResults-len(matches), mem)
 		if err != nil {
 			skipped.add(filePath, err)
 		}
