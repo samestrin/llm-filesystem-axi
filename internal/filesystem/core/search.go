@@ -355,8 +355,22 @@ func SearchCode(opts SearchCodeOptions) (*SearchCodeResult, error) {
 			return nil
 		}
 
+		// A link whose target is outside the allowed directories is listed and
+		// not read, with search-and-replace's reason: the root passing the
+		// check says nothing about where a link below it leads (epic 46 T1).
+		// The resolved target is what is read, so retargeting the link after
+		// the check cannot move the read past it.
+		target := filePath
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, _, err = resolveEditTarget(filePath, filePath, opts.AllowedDirs)
+			if err != nil {
+				skipped.add(filePath, errors.New(strings.TrimPrefix(skipReason(err), fmt.Sprintf("symlink %q ", filePath))))
+				return nil
+			}
+		}
+
 		// Skip binary files (simple heuristic)
-		binary, err := isBinaryFile(filePath)
+		binary, err := isBinaryFileAt(filePath, target)
 		if err != nil {
 			skipped.add(filePath, err)
 			return nil
@@ -371,7 +385,7 @@ func SearchCode(opts SearchCodeOptions) (*SearchCodeResult, error) {
 		// A file searchInFile could not finish still returns the matches it
 		// found before the error; they are kept and counted, and the file is
 		// listed under skipped for the part it never read.
-		fileMatches, count, err := searchInFile(filePath, searchFn, opts.ContextLines, maxResults-len(matches), mem)
+		fileMatches, count, err := searchInFile(target, searchFn, opts.ContextLines, maxResults-len(matches), mem)
 		if err != nil {
 			skipped.add(filePath, err)
 		}
@@ -618,8 +632,16 @@ func skipNonRegular(path string, info os.FileInfo) (skip bool, reason string) {
 // is an error, not binary: assuming binary dropped every unreadable file as if
 // it had been looked at (epic 14 T2).
 func isBinaryFile(path string) (bool, error) {
+	return isBinaryFileAt(path, path)
+}
+
+// isBinaryFileAt is isBinaryFile for a link the caller reads through its
+// resolved target: the extension list judges name, the path the caller sees,
+// and the content is read from path. Judging the target's name dropped a text
+// link.txt -> real.exe as binary and searched link.exe (epic 46 T1).
+func isBinaryFileAt(name, path string) (bool, error) {
 	// Check common binary extensions
-	ext := strings.ToLower(filepath.Ext(path))
+	ext := strings.ToLower(filepath.Ext(name))
 	binaryExts := map[string]bool{
 		".exe": true, ".dll": true, ".so": true, ".dylib": true,
 		".bin": true, ".dat": true, ".db": true, ".sqlite": true,

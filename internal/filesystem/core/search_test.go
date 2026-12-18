@@ -634,3 +634,146 @@ func TestSearchCodeBoundsStoredContentToTheBudget(t *testing.T) {
 		t.Error("the budget never emptied a match's content; the bound did not engage")
 	}
 }
+
+// Epic 46 T1. The root passing the --allowed-dirs check says nothing about
+// where a link below it leads: search-code opened in/link -> ../out/secret.txt
+// and returned the secret's lines, while search-and-replace already listed the
+// same link and left it alone (epic 37 T4). The link must not be read, and must
+// be listed under skipped with search-and-replace's reason, so the miss is not
+// read as "no match here".
+func TestSearchCodeSkipsASymlinkOutsideAllowedDirs(t *testing.T) {
+	root := t.TempDir()
+	in, out := filepath.Join(root, "in"), filepath.Join(root, "out")
+	for _, d := range []string{in, out} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := filepath.Join(out, "secret.txt")
+	if err := os.WriteFile(secret, []byte("needle in the secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(in, "link.txt")
+	if err := os.Symlink(filepath.Join("..", "out", "secret.txt"), link); err != nil {
+		t.Skip("cannot create a symlink")
+	}
+	target, err := ResolvePath(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := SearchCode(SearchCodeOptions{Path: in, Pattern: "needle", AllowedDirs: []string{in}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range res.Matches {
+		if strings.Contains(m.Content, "secret") {
+			t.Errorf("the secret outside the allowed directories was read: %+v", m)
+		}
+	}
+	if res.TotalMatches != 0 || res.TotalFiles != 0 {
+		t.Errorf("total_matches %d, total_files %d; want 0, 0", res.TotalMatches, res.TotalFiles)
+	}
+	want := link + `: resolves to "` + target + `", which is outside the allowed directories`
+	if res.Skipped == nil || res.Skipped.Count != 1 || len(res.Skipped.Paths) != 1 || res.Skipped.Paths[0] != want {
+		t.Errorf("skipped = %+v; want the link listed as %q", res.Skipped, want)
+	}
+}
+
+// Epic 46 T1. The check refuses only a link that leaves the allowed
+// directories: a link to a file inside them, and any link in a search run
+// without --allowed-dirs, is searched as before.
+func TestSearchCodeStillSearchesAnInBoundsSymlink(t *testing.T) {
+	root := t.TempDir()
+	in, out := filepath.Join(root, "in"), filepath.Join(root, "out")
+	for _, d := range []string{in, out, filepath.Join(in, "real")} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(in, "real", "a.txt"), []byte("needle inside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "secret.txt"), []byte("needle outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inLink, outLink := filepath.Join(in, "in-link.txt"), filepath.Join(in, "out-link.txt")
+	if err := os.Symlink(filepath.Join("real", "a.txt"), inLink); err != nil {
+		t.Skip("cannot create a symlink")
+	}
+	if err := os.Symlink(filepath.Join("..", "out", "secret.txt"), outLink); err != nil {
+		t.Fatal(err)
+	}
+
+	found := func(res *SearchCodeResult, file, content string) bool {
+		for _, m := range res.Matches {
+			if m.File == file && m.Content == content {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("in-bounds link with --allowed-dirs", func(t *testing.T) {
+		res, err := SearchCode(SearchCodeOptions{Path: in, Pattern: "needle", AllowedDirs: []string{in}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !found(res, inLink, "needle inside") {
+			t.Errorf("the in-bounds link was not searched: %+v", res.Matches)
+		}
+		if res.Skipped == nil || res.Skipped.Count != 1 || !strings.HasPrefix(res.Skipped.Paths[0], outLink+": ") {
+			t.Errorf("skipped = %+v; want only the out-of-bounds link", res.Skipped)
+		}
+	})
+
+	t.Run("no --allowed-dirs", func(t *testing.T) {
+		res, err := SearchCode(SearchCodeOptions{Path: in, Pattern: "needle"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !found(res, inLink, "needle inside") || !found(res, outLink, "needle outside") {
+			t.Errorf("a link was not searched with no sandbox: %+v", res.Matches)
+		}
+		if res.Skipped != nil {
+			t.Errorf("skipped = %+v; want nothing with no sandbox", res.Skipped)
+		}
+	})
+}
+
+// Epic 46 T1 review. The walk reads a link's resolved target, but the binary
+// extension list must still judge the name the caller sees: judging the
+// target's name silently dropped link.txt -> real.exe (text) as binary and
+// searched link.exe -> real.txt, which was refused by its extension before.
+func TestSearchCodeJudgesALinkByItsOwnExtension(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"real.exe", "real.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("needle\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	txtLink, exeLink := filepath.Join(dir, "link.txt"), filepath.Join(dir, "link.exe")
+	if err := os.Symlink("real.exe", txtLink); err != nil {
+		t.Skip("cannot create a symlink")
+	}
+	if err := os.Symlink("real.txt", exeLink); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, allowed := range [][]string{nil, {dir}} {
+		res, err := SearchCode(SearchCodeOptions{Path: dir, Pattern: "needle", AllowedDirs: allowed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]bool{}
+		for _, m := range res.Matches {
+			files[m.File] = true
+		}
+		if !files[txtLink] {
+			t.Errorf("allowed %v: link.txt -> real.exe was not searched: %+v", allowed, res.Matches)
+		}
+		if files[exeLink] {
+			t.Errorf("allowed %v: link.exe -> real.txt was searched despite its .exe name", allowed)
+		}
+	}
+}
