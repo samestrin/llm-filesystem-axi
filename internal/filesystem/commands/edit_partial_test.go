@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -80,6 +81,22 @@ func TestMultiEditWithAnUnmatchedEditFails(t *testing.T) {
 			}
 			assertFileContent(t, file, "keep beta here\n")
 		})
+
+		// Text has no success or unmatched field, so it printed only "Edited
+		// PATH: 1 change(s)" and read as a success while the exit code said
+		// failure (epic 47 F1b). It must say how many edits were left undone.
+		t.Run(command.name+"/text", func(t *testing.T) {
+			file := partialEditFixture(t)
+
+			stdout, _, code := runCLI(t, append(command.args(file), "--format", "text")...)
+			if code != 1 {
+				t.Errorf("exit = %d, want 1\n%s", code, stdout)
+			}
+			if !strings.Contains(stdout, "Not applied: 1 of 2 edits") {
+				t.Errorf("text output does not say an edit was left undone\n%s", stdout)
+			}
+			assertFileContent(t, file, "keep beta here\n")
+		})
 	}
 }
 
@@ -121,7 +138,7 @@ func TestMultiEditWithEveryEditAppliedSucceeds(t *testing.T) {
 			`[{"old_text":"alpha","new_text":"beta"},{"old_text":"here","new_text":"there"}]`},
 	}
 	for name, flags := range allApplied {
-		for _, format := range []string{"json", "toon"} {
+		for _, format := range []string{"json", "toon", "text"} {
 			t.Run(name+"/"+format, func(t *testing.T) {
 				file := partialEditFixture(t)
 
@@ -138,8 +155,10 @@ func TestMultiEditWithEveryEditAppliedSucceeds(t *testing.T) {
 					if got["success"] != true {
 						t.Errorf("success = %v, want true\n%s", got["success"], stdout)
 					}
-				} else if !hasTOONLine(stdout, "success: true") {
+				} else if format == "toon" && !hasTOONLine(stdout, "success: true") {
 					t.Errorf("TOON output lacks success: true\n%s", stdout)
+				} else if format == "text" && strings.Contains(stdout, "Not applied") {
+					t.Errorf("text output reports an undone edit when every edit applied\n%s", stdout)
 				}
 				assertFileContent(t, file, "keep beta there\n")
 			})
