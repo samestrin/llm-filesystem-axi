@@ -68,8 +68,10 @@ edits. `edit-multiple-blocks` (like `safe-edit`) first writes a backup beside
 the file, `<file>.bak.<timestamp>`, named in `backup_created`. Pass
 `--backup=false` to skip it, or delete the backup when you are done, so the
 working tree is not left with stray `.bak` files. An edit that finds no target is reported per edit (`not_found`,
-`line_out_of_range`) in `edit_results`; when some edits applied the command
-still exits `0`, so check `unmatched`.
+`line_out_of_range`) in `edit_results`. A partial `edit-blocks` or
+`edit-multiple-blocks` exits `1` with `success: false` and the misses counted
+in `unmatched`; the edits that applied are already written, so retry only the
+misses.
 
 **Write several files** — keys are `path` / `content`:
 
