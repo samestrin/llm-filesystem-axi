@@ -131,6 +131,16 @@ func appendEditLockWarning(msg, message string) string {
 	return msg
 }
 
+// appendEditUnmatched says in text that a multi-edit left edits undone. Text
+// has no success or unmatched field, so without it a partial edit printed only
+// its change count and read as a success while the command exited 1.
+func appendEditUnmatched(msg string, unmatched, total int, verb string) string {
+	if unmatched > 0 {
+		msg += fmt.Sprintf("\nNot applied: %d of %d edits %s", unmatched, total, verb)
+	}
+	return msg
+}
+
 // appendEditSymlink names the file an edit through a link changed, in the
 // line the write commands use, so text shows what TOON and JSON do.
 func appendEditSymlink(msg string, symlink bool, target string) string {
@@ -212,6 +222,7 @@ func editBlocksCmd() *cobra.Command {
 			}
 			OutputResult(result, func() string {
 				msg := fmt.Sprintf("Edited %s: %d change(s)", result.Path, result.Changes)
+				msg = appendEditUnmatched(msg, result.Unmatched, result.Changes+result.Unmatched, "did not match")
 				msg = appendEditSymlink(msg, result.Symlink, result.TargetWritten)
 				return appendEditLockWarning(msg, result.Message)
 			})
@@ -260,6 +271,7 @@ func editMultipleBlocksCmd() *cobra.Command {
 			}
 			OutputResult(result, func() string {
 				msg := fmt.Sprintf("Edited %s: %d change(s)", result.Path, result.TotalChanges)
+				msg = appendEditUnmatched(msg, result.Unmatched, result.TotalEdits, "did not apply")
 				if result.BackupCreated != nil {
 					msg += fmt.Sprintf("\nBackup: %s", *result.BackupCreated)
 				}
