@@ -100,8 +100,8 @@ func TestEditBlocksFailsOnAnEmptyOldString(t *testing.T) {
 	}
 }
 
-// Partial application is a real success — some work happened — but the caller
-// must be told what did NOT apply, or it assumes all of it did.
+// Partial application keeps the edits that matched, but the caller must be told
+// what did NOT apply, or it assumes all of it did: success is false (epic 47 T1).
 func TestEditBlocksReportsPartialApplication(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f.txt")
@@ -118,9 +118,12 @@ func TestEditBlocksReportsPartialApplication(t *testing.T) {
 		AllowedDirs: []string{dir},
 	})
 	if err != nil {
-		t.Fatalf("a partially applied edit is still a success: %v", err)
+		t.Fatalf("a partially applied edit is reported, not refused: %v", err)
 	}
 
+	if res.Success {
+		t.Error("success = true for a batch that left an edit undone")
+	}
 	if res.Changes != 1 {
 		t.Errorf("changes = %d, want 1", res.Changes)
 	}
@@ -220,8 +223,8 @@ func TestEditMultipleBlocksFailsOnAnEmptyOldText(t *testing.T) {
 	}
 }
 
-// Partial application is a real success — some work happened — but the caller
-// must be told what did NOT apply, as a field, or it assumes all of it did.
+// Partial application keeps the edits that matched, but the caller must be told
+// what did NOT apply, as a field, or it assumes all of it did (epic 47 T1).
 func TestEditMultipleBlocksReportsPartialApplication(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f.txt")
@@ -238,9 +241,12 @@ func TestEditMultipleBlocksReportsPartialApplication(t *testing.T) {
 		AllowedDirs: []string{dir},
 	})
 	if err != nil {
-		t.Fatalf("a partially applied edit is still a success: %v", err)
+		t.Fatalf("a partially applied edit is reported, not refused: %v", err)
 	}
 
+	if res.Success {
+		t.Error("success = true for a batch that left an edit undone")
+	}
 	if res.SuccessfulEdits != 1 {
 		t.Errorf("successful_edits = %d, want 1", res.SuccessfulEdits)
 	}

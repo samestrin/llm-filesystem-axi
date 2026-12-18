@@ -529,9 +529,10 @@ func EditBlocks(opts EditBlocksOptions) (*EditResult, error) {
 		return nil, err
 	}
 
-	// "Applied N of M" rather than "Applied N successfully": a partial result is
-	// a success, but the caller has to be able to see it was partial without
-	// reading prose.
+	// "Applied N of M" rather than "Applied N successfully": the caller has to
+	// be able to see the result was partial without reading prose. The edits
+	// that matched stay written, but an edit left undone is not a success
+	// (epic 47 T1).
 	message := fmt.Sprintf("Applied %d of %d edits", changes, len(opts.Edits))
 	if unmatched > 0 {
 		message += fmt.Sprintf("; %d did not match", unmatched)
@@ -543,7 +544,7 @@ func EditBlocks(opts EditBlocksOptions) (*EditResult, error) {
 
 	result := &EditResult{
 		Path:         normalizedPath,
-		Success:      true,
+		Success:      unmatched == 0,
 		Changes:      changes,
 		Unmatched:    unmatched,
 		Replacements: replacements,
@@ -999,6 +1000,7 @@ type MultiEditOperation struct {
 // Symlink and TargetWritten are set when Path is a symlink, as on EditResult.
 type MultiEditResult struct {
 	Message         string         `json:"message"`
+	Success         bool           `json:"success"`
 	Path            string         `json:"path"`
 	TotalEdits      int            `json:"total_edits"`
 	SuccessfulEdits int            `json:"successful_edits"`
@@ -1235,6 +1237,7 @@ func EditMultipleBlocks(opts EditMultipleBlocksOptions) (*MultiEditResult, error
 
 	result := &MultiEditResult{
 		Message:         message,
+		Success:         unmatched == 0,
 		Path:            normalizedPath,
 		TotalEdits:      len(opts.Edits),
 		SuccessfulEdits: successfulEdits,
