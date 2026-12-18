@@ -134,6 +134,66 @@ func TestDocsStateTheMoveCopyOverwriteGate(t *testing.T) {
 	}
 }
 
+// partialMultiEditProblems returns one message per stale or missing part of
+// the epic 47 claim: a partial edit-blocks or edit-multiple-blocks exits 1 and
+// the edits that applied are already written. The stale wordings are the ones
+// each doc carried while the partial run exited 0.
+func partialMultiEditProblems(body string) []string {
+	var out []string
+	for _, stale := range []string{
+		"are the exception",
+		"exits `0` with the misses",
+		"exit `0` when at least one edit applied",
+		"still exits `0`, so check `unmatched`",
+	} {
+		if strings.Contains(body, stale) {
+			out = append(out, "still says a partial multi-edit exits 0: "+stale)
+		}
+	}
+	for _, want := range []string{"partial `edit-blocks` or `edit-multiple-blocks` exits `1`", "already written"} {
+		if !strings.Contains(strings.Join(strings.Fields(body), " "), want) {
+			out = append(out, "missing "+want+" from the partial multi-edit statement")
+		}
+	}
+	return out
+}
+
+// Defends epic 47 T2: T1 made a multi-edit that left an edit undone exit 1
+// with success: false, but four docs still told an agent a partial run exits
+// 0. An agent trusting them reads exit 0 as "every edit applied" and the doc
+// then contradicts the binary in the one direction that hides a failure.
+func TestDocsStatePartialMultiEditExitsOne(t *testing.T) {
+	for _, doc := range []string{
+		"../../../README.md",
+		"../../../docs/llm-filesystem-commands.md",
+		"../../../integrations/cli/AGENTS.md",
+		"../../../integrations/claude-code/skill/SKILL.md",
+	} {
+		body, err := os.ReadFile(doc)
+		if err != nil {
+			t.Fatalf("reading %s: %v", doc, err)
+		}
+		for _, msg := range partialMultiEditProblems(string(body)) {
+			t.Errorf("%s: %s", doc, msg)
+		}
+	}
+}
+
+// Proves the partial multi-edit guard can fail: the old exception sentence and
+// a doc silent on the exit code are both flagged; the corrected claim passes.
+func TestPartialMultiEditGuardFlagsStaleClaim(t *testing.T) {
+	good := "A partial `edit-blocks` or `edit-multiple-blocks` exits `1`; the edits that applied are already written."
+	if p := partialMultiEditProblems(good); len(p) != 0 {
+		t.Errorf("the corrected claim was flagged: %v", p)
+	}
+	if p := partialMultiEditProblems(good + " `edit-blocks` and `edit-multiple-blocks` are the exception"); len(p) != 1 {
+		t.Errorf("the stale exception gave %d problems, want 1: %v", len(p), p)
+	}
+	if p := partialMultiEditProblems("Exit codes: 0 success."); len(p) != 2 {
+		t.Errorf("a doc silent on the claim gave %d problems, want 2: %v", len(p), p)
+	}
+}
+
 // exactTotalsProblems returns one message per missing part of the T4 claim:
 // the cap flag, the truncation marker and the word that says the total is the
 // real count, not the cap.
