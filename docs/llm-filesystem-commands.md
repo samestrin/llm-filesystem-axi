@@ -180,7 +180,7 @@ When the path is a symlink, these commands say which file the change reached or 
 | Code | Meaning |
 |------|---------|
 | `0` | Success |
-| `1` | The tool failed — the operation was attempted and did not fully work (including a partial run: an archive or sync command that skipped some entries, or a `write-multiple-files`, `batch-file-operations` or `read-multiple-files` entry that failed, with a `help[]` line naming the failed entries to retry). `edit-blocks` and `edit-multiple-blocks` are the exception: when some edits applied they exit `0` and count the rest in `unmatched` |
+| `1` | The tool failed — the operation was attempted and did not fully work (including a partial run: an archive or sync command that skipped some entries, or a `write-multiple-files`, `batch-file-operations` or `read-multiple-files` entry that failed, with a `help[]` line naming the failed entries to retry). A partial `edit-blocks` or `edit-multiple-blocks` exits `1` too, with `success: false` and the misses counted in `unmatched`; the edits that applied are already written to the file |
 | `2` | Usage error — unknown subcommand, unknown flag, missing required flag, invalid `--format`, a malformed JSON payload (invalid JSON; an unknown, missing or wrongly cased key, checked for every entry before any runs; or an unknown edit `mode` or batch `operation`), or a refused confirmation |
 
 Errors are structured documents on **stdout** in the active format, each carrying a `help[]` block naming a concrete next command. `--format text` keeps its `Error: <msg>` shape, also on stdout; nothing is written to stderr. The format is read before any other flag is parsed, so `read-file --bogus --format text` still answers in text.
