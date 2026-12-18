@@ -1070,8 +1070,10 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 	// A dry run walks the same tree and counts the same way, skipping only the
 	// two calls that write.
 	//
-	// It predicts rather than guarantees: the real walk skips a file whose copy
-	// fails, which nothing can know in advance.
+	// It predicts rather than guarantees. It opens each source, so a source the
+	// copy cannot open is a failure in both; a copy that fails after the open
+	// (a full disk, a destination it cannot write) is known only to the real
+	// run.
 	// Every failure is recorded rather than discarded. A bare `return nil` here
 	// is what let a sync destroy data and still report success: the copy failed,
 	// nobody counted it, and Success stayed true regardless.
@@ -1156,8 +1158,20 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 					note(relPath, cpErr)
 					return nil
 				}
-			} else if len(planned) < maxPlannedPaths {
-				planned = append(planned, relPath)
+			} else {
+				// The preview opens each source as the copy would, and closes
+				// it unread. It never opened one, so a mode-000 file was
+				// planned, counted and reported as success while the real run
+				// failed it and exited 1 (epic 48 T2).
+				srcFile, openErr := openRegularPath(path)
+				if openErr != nil {
+					note(relPath, openErr)
+					return nil
+				}
+				srcFile.Close()
+				if len(planned) < maxPlannedPaths {
+					planned = append(planned, relPath)
+				}
 			}
 			filesCopied++
 		}
