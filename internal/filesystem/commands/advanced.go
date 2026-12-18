@@ -42,7 +42,7 @@ func getDiskUsageCmd() *cobra.Command {
 				},
 				func() string {
 					return fmt.Sprintf("Path: %s%s\nTotal Size: %d bytes\nFiles: %d\nDirectories: %d",
-						result.Path, skippedNote(result.Skipped), result.TotalSize, result.TotalFiles, result.TotalDirs)
+						result.Path, skippedNote(result.Skipped)+symlinksNote(result.Symlinks), result.TotalSize, result.TotalFiles, result.TotalDirs)
 				})
 		},
 	}
@@ -51,6 +51,19 @@ func getDiskUsageCmd() *cobra.Command {
 	cmd.MarkFlagRequired("path")
 
 	return cmd
+}
+
+// symlinksNote is the text-format header counterpart of symlinks: the links a
+// size walk left out of its list and totals. Without it a text total that
+// excludes links reads as the whole tree (epic 46 T2).
+func symlinksNote(n int) string {
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return " (1 symlink left out: not followed)"
+	}
+	return fmt.Sprintf(" (%d symlinks left out: not followed)", n)
 }
 
 func findLargeFilesCmd() *cobra.Command {
@@ -93,7 +106,7 @@ func findLargeFilesCmd() *cobra.Command {
 				func() string {
 					var sb strings.Builder
 					sb.WriteString(fmt.Sprintf("Found %d files >= %d bytes in %s%s\n\n",
-						result.Total, result.MinSize, result.Path, skippedNote(result.Skipped)))
+						result.Total, result.MinSize, result.Path, skippedNote(result.Skipped)+symlinksNote(result.Symlinks)))
 					for _, f := range result.Files {
 						sb.WriteString(fmt.Sprintf("%s  %d bytes  %s\n", f.Path, f.Size, f.ModTime))
 					}
