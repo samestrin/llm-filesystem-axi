@@ -70,3 +70,17 @@ func TestSizeWalksReportTheLinksTheyLeftOut(t *testing.T) {
 		})
 	}
 }
+
+// The CLI test above walks a tree with one link, so it never reaches the
+// plural wording a tree with several links gets. Each count is pinned here.
+func TestSymlinksNoteWording(t *testing.T) {
+	for n, want := range map[int]string{
+		0: "",
+		1: " (1 symlink left out: not followed)",
+		2: " (2 symlinks left out: not followed)",
+	} {
+		if got := symlinksNote(n); got != want {
+			t.Errorf("symlinksNote(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
