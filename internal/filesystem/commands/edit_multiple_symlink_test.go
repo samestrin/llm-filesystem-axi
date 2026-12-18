@@ -148,16 +148,17 @@ var multiEditTimestamp = regexp.MustCompile(`"?timestamp"?: "[^"]*"`)
 // A regular file's output must not change: the new fields and the backup
 // sentence are for links only. The expected text is main's output before epic
 // 37 with the file's path as PATH, the backup's as BACKUP and the timestamp,
-// which changes every run, masked.
+// which changes every run, masked. The one deliberate change since is the
+// success field epic 47 T1 added, true here because the only edit applied.
 func TestEditMultipleBlocksRegularFileOutputUnchanged(t *testing.T) {
 	const results = "edit_results[1]{changes_made,edit_index,mode,new_text_preview,old_text_preview,status}:\n  1,1,replace,x,a,success\n"
-	const tail = "new_lines: 3\noriginal_lines: 3\npath: PATH\nreplacements: 1\nsize: 4\nsize_readable: 4 B\nsuccessful_edits: 1\ntimestamp: TS\ntotal_changes: 1\ntotal_edits: 1\n"
+	const tail = "new_lines: 3\noriginal_lines: 3\npath: PATH\nreplacements: 1\nsize: 4\nsize_readable: 4 B\nsuccess: true\nsuccessful_edits: 1\ntimestamp: TS\ntotal_changes: 1\ntotal_edits: 1\n"
 	jsonBody := func(backup string, enabled bool) string {
 		e := "false"
 		if enabled {
 			e = "true"
 		}
-		return "{\n  \"backup_created\": " + backup + ",\n  \"backup_enabled\": " + e + ",\n  \"edit_results\": [\n    {\n      \"changes_made\": 1,\n      \"edit_index\": 1,\n      \"mode\": \"replace\",\n      \"new_text_preview\": \"x\",\n      \"old_text_preview\": \"a\",\n      \"status\": \"success\"\n    }\n  ],\n  \"message\": \"Applied 1 of 1 edits\",\n  \"new_lines\": 3,\n  \"original_lines\": 3,\n  \"path\": \"PATH\",\n  \"replacements\": 1,\n  \"size\": 4,\n  \"size_readable\": \"4 B\",\n  \"successful_edits\": 1,\n  \"timestamp\": TS,\n  \"total_changes\": 1,\n  \"total_edits\": 1\n}\n"
+		return "{\n  \"backup_created\": " + backup + ",\n  \"backup_enabled\": " + e + ",\n  \"edit_results\": [\n    {\n      \"changes_made\": 1,\n      \"edit_index\": 1,\n      \"mode\": \"replace\",\n      \"new_text_preview\": \"x\",\n      \"old_text_preview\": \"a\",\n      \"status\": \"success\"\n    }\n  ],\n  \"message\": \"Applied 1 of 1 edits\",\n  \"new_lines\": 3,\n  \"original_lines\": 3,\n  \"path\": \"PATH\",\n  \"replacements\": 1,\n  \"size\": 4,\n  \"size_readable\": \"4 B\",\n  \"success\": true,\n  \"successful_edits\": 1,\n  \"timestamp\": TS,\n  \"total_changes\": 1,\n  \"total_edits\": 1\n}\n"
 	}
 	want := map[string]string{
 		"toon":        "backup_created: null\nbackup_enabled: false\n" + results + "message: Applied 1 of 1 edits\n" + tail,

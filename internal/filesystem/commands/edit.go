@@ -215,6 +215,11 @@ func editBlocksCmd() *cobra.Command {
 				msg = appendEditSymlink(msg, result.Symlink, result.TargetWritten)
 				return appendEditLockWarning(msg, result.Message)
 			})
+			// The edits that matched are written and reported above; one left
+			// undone still fails the command (epic 47 T1).
+			if !result.Success {
+				exitFunc(int(goaxi.ExitError))
+			}
 		},
 	}
 
@@ -268,6 +273,9 @@ func editMultipleBlocksCmd() *cobra.Command {
 				}
 				return msg
 			})
+			if !result.Success {
+				exitFunc(int(goaxi.ExitError))
+			}
 		},
 	}
 
