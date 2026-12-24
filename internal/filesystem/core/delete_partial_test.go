@@ -150,3 +150,55 @@ func TestRemoveDirectoryTrackedDoesNotGuessBelowUninspectedDirectory(t *testing.
 		t.Errorf("uninspected = %q, want %q", partial.Uninspected, want)
 	}
 }
+
+// Epic 48 T1 review: WalkDir visits a directory, then calls the callback again
+// with ErrNotExist if the directory vanishes before its read. The second visit
+// must retract the first: the vanished path is not remaining or uninspected,
+// and it must not leak into the removed list through the before snapshot.
+func TestRemoveDirectoryTrackedDropsDirectoryThatVanishesDuringWalk(t *testing.T) {
+	root := t.TempDir()
+	vanished := filepath.Join(root, "gone")
+	originalWalkDir := walkDir
+	walkCalls := 0
+	walkDir = func(_ string, fn fs.WalkDirFunc) error {
+		walkCalls++
+		if err := fn(root, nil, nil); err != nil {
+			return err
+		}
+		if walkCalls == 1 {
+			if err := fn(vanished, nil, nil); err != nil {
+				return err
+			}
+			if err := fn(vanished, nil, &fs.PathError{Op: "readdirent", Path: vanished, Err: fs.ErrNotExist}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	originalRemoveAll := removeAll
+	removeAll = func(string) error {
+		return &fs.PathError{Op: "unlinkat", Path: root, Err: fs.ErrPermission}
+	}
+	t.Cleanup(func() {
+		walkDir = originalWalkDir
+		removeAll = originalRemoveAll
+	})
+
+	err := removeDirectoryTracked(root)
+	var partial *PartialDeleteError
+	if !errors.As(err, &partial) {
+		t.Fatalf("error = %v, want a PartialDeleteError", err)
+	}
+	if walkCalls != 2 {
+		t.Errorf("walk calls = %d, want before and after", walkCalls)
+	}
+	if len(partial.Removed) != 0 {
+		t.Errorf("removed = %q, want none; the vanished path was not this delete's work", partial.Removed)
+	}
+	if want := []string{root}; !reflect.DeepEqual(partial.Remaining, want) {
+		t.Errorf("remaining = %q, want only the root %q", partial.Remaining, want)
+	}
+	if len(partial.Uninspected) != 0 {
+		t.Errorf("uninspected = %q, want none for a path that no longer exists", partial.Uninspected)
+	}
+}
