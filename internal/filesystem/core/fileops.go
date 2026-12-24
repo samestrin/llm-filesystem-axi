@@ -629,10 +629,10 @@ type PartialDeleteError struct {
 }
 
 func (e *PartialDeleteError) Error() string {
-	msg := fmt.Sprintf("failed to delete directory: %v; removed: %s; remaining: %s",
-		e.Err, formatDeletePaths(e.Removed), formatDeletePaths(e.Remaining))
+	msg := fmt.Sprintf("failed to delete directory: %v; %s; %s",
+		e.Err, formatDeletePaths("removed", e.Removed), formatDeletePaths("remaining", e.Remaining))
 	if len(e.Uninspected) > 0 {
-		msg += "; uninspected: " + strings.Join(e.Uninspected, ", ")
+		msg += "; " + formatDeletePaths("uninspected", e.Uninspected)
 	}
 	return msg
 }
@@ -648,16 +648,26 @@ func (e *PartialDeleteError) DiagnosticFields() map[string]interface{} {
 	return fields
 }
 
-func formatDeletePaths(paths []string) string {
-	if len(paths) == 0 {
-		return "none"
+// deleteMessageSample caps each list in the message; a large tree would
+// otherwise make it megabytes. DiagnosticFields still carries every path.
+const deleteMessageSample = 10
+
+func formatDeletePaths(label string, paths []string) string {
+	switch {
+	case len(paths) == 0:
+		return label + ": none"
+	case len(paths) <= deleteMessageSample:
+		return label + ": " + strings.Join(paths, ", ")
 	}
-	return strings.Join(paths, ", ")
+	return fmt.Sprintf("%s (%d): %s, and %d more", label, len(paths),
+		strings.Join(paths[:deleteMessageSample], ", "), len(paths)-deleteMessageSample)
 }
 
 // removeDirectoryTracked always attempts the delete. Both inspections are
 // best-effort: an unreadable directory is reported, never allowed to turn the
-// delete into a no-op or to discard the report after the delete fails.
+// delete into a no-op or to discard the report after the delete fails. The
+// first walk cannot wait for a failure, since only it knows what was there;
+// it and the report are linear in the size of the tree.
 func removeDirectoryTracked(root string) error {
 	before, beforeUninspected := directoryPaths(root)
 	if err := removeAll(root); err != nil {
@@ -667,10 +677,14 @@ func removeDirectoryTracked(root string) error {
 			remaining[path] = struct{}{}
 		}
 		uninspected := make([]string, 0, len(beforeUninspected)+len(afterUninspected))
+		uninspectedSet := make(map[string]struct{}, cap(uninspected))
 		for _, paths := range [][]string{beforeUninspected, afterUninspected} {
 			for _, path := range paths {
-				if _, stillThere := remaining[path]; stillThere {
-					uninspected = appendUniquePath(uninspected, path)
+				_, stillThere := remaining[path]
+				_, listed := uninspectedSet[path]
+				if stillThere && !listed {
+					uninspectedSet[path] = struct{}{}
+					uninspected = append(uninspected, path)
 				}
 			}
 		}
@@ -679,14 +693,7 @@ func removeDirectoryTracked(root string) error {
 			if _, stillThere := remaining[path]; stillThere {
 				continue
 			}
-			unknown := false
-			for _, dir := range uninspected {
-				if pathAtOrBelow(path, dir) {
-					unknown = true
-					break
-				}
-			}
-			if !unknown {
+			if !belowAnyOf(path, uninspectedSet) {
 				removed = append(removed, path)
 			}
 		}
@@ -700,35 +707,45 @@ func removeDirectoryTracked(root string) error {
 func directoryPaths(root string) (paths, uninspected []string) {
 	paths = make([]string, 0)
 	uninspected = make([]string, 0)
+	seen := make(map[string]struct{})
+	unreadable := make(map[string]struct{})
 	_ = walkDir(root, func(path string, _ fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			if len(paths) > 0 && paths[len(paths)-1] == path {
 				paths = paths[:len(paths)-1]
+				delete(seen, path)
 			}
 			return nil
 		}
-		if err != nil {
-			paths = appendUniquePath(paths, path)
-			uninspected = appendUniquePath(uninspected, path)
-			return nil
+		if _, dup := seen[path]; !dup {
+			seen[path] = struct{}{}
+			paths = append(paths, path)
 		}
-		paths = appendUniquePath(paths, path)
+		if _, dup := unreadable[path]; err != nil && !dup {
+			unreadable[path] = struct{}{}
+			uninspected = append(uninspected, path)
+		}
 		return nil
 	})
 	return paths, uninspected
 }
 
-func appendUniquePath(paths []string, path string) []string {
-	for _, existing := range paths {
-		if existing == path {
-			return paths
-		}
+// belowAnyOf reports whether path or one of its ancestors is in dirs, in time
+// proportional to the depth of path rather than the number of dirs.
+func belowAnyOf(path string, dirs map[string]struct{}) bool {
+	if len(dirs) == 0 {
+		return false
 	}
-	return append(paths, path)
-}
-
-func pathAtOrBelow(path, dir string) bool {
-	return path == dir || strings.HasPrefix(path, dir+string(os.PathSeparator))
+	for {
+		if _, ok := dirs[path]; ok {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
 }
 
 // DeleteFileOptions contains input parameters for DeleteFile
