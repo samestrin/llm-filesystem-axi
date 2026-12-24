@@ -37,3 +37,28 @@ func TestTreeChecksLeaveAnUnresolvableRootToTheOperation(t *testing.T) {
 		})
 	}
 }
+
+// Epic 49 T1: checkTreeDestRegular must not hide a source root it cannot
+// resolve. Returning nil let the destination preflight claim success without
+// inspecting any source paths; its caller needs the EvalSymlinks failure.
+func TestCheckTreeDestRegularReportsAnUnresolvableSource(t *testing.T) {
+	dir := t.TempDir()
+	dangling := filepath.Join(dir, "dangling")
+	if err := os.Symlink(filepath.Join(dir, "no-such-target"), dangling); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+	for name, root := range map[string]string{
+		"dangling symlink": dangling,
+		"missing path":     filepath.Join(dir, "no-such-dir"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, want := filepath.EvalSymlinks(root)
+			if want == nil {
+				t.Fatalf("setup: %s resolves; the test needs a root that does not", root)
+			}
+			if err := checkTreeDestRegular(root, filepath.Join(dir, "dst")); err == nil || err.Error() != want.Error() {
+				t.Errorf("checkTreeDestRegular(%s) = %v, want %v", root, err, want)
+			}
+		})
+	}
+}

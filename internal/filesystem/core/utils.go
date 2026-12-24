@@ -426,15 +426,16 @@ func checkTreeDest(src, dst string, allowedDirs []string) error {
 // checkTreeDestRegular refuses a tree copy when a path it would write already
 // holds a pipe, socket or device. The copy renamed over one and reported
 // success (epic 43). It runs before anything is written, and names the first
-// such path.
+// such path. A source it cannot resolve or walk is refused too: skipping that
+// subtree would let the copy write earlier entries before failing.
 func checkTreeDestRegular(src, dst string) error {
 	real, err := filepath.EvalSymlinks(src)
 	if err != nil {
-		return nil // the operation itself reports the unreadable source
+		return err
 	}
 	return filepath.Walk(real, func(p string, info os.FileInfo, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		rel, err := filepath.Rel(real, p)
 		if err != nil {
