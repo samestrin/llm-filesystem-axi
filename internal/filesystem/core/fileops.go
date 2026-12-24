@@ -373,6 +373,10 @@ var removePath = os.Remove
 // delete and verify the partial-failure report against the resulting disk.
 var removeAll = os.RemoveAll
 
+// walkDir is filepath.WalkDir, swappable so a test can reproduce a directory
+// vanishing between its first visit and its read.
+var walkDir = filepath.WalkDir
+
 // renamePath is os.Rename, swappable so a test can force the copy fallback a
 // cross-filesystem move takes.
 var renamePath = os.Rename
@@ -696,7 +700,7 @@ func removeDirectoryTracked(root string) error {
 func directoryPaths(root string) (paths, uninspected []string) {
 	paths = make([]string, 0)
 	uninspected = make([]string, 0)
-	_ = filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+	_ = walkDir(root, func(path string, _ fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			if len(paths) > 0 && paths[len(paths)-1] == path {
 				paths = paths[:len(paths)-1]
