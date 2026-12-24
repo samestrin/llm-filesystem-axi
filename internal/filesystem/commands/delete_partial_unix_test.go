@@ -185,3 +185,105 @@ func TestDeleteFileCleanRecursiveDeleteIsUnchanged(t *testing.T) {
 		t.Errorf("cleanly deleted root still exists or cannot be checked: %v", err)
 	}
 }
+
+// Review of epic 48 T1: a directory mode 000 made the before snapshot abort
+// the delete, leaving even readable siblings untouched. The delete must still
+// remove what it can and report the unreadable directory as uninspected rather
+// than dropping the structured partial-failure report with the after walk.
+func TestDeleteFileWithUnreadableDirectoryStillDeletesAndReports(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-000 directory")
+	}
+	root := filepath.Join(t.TempDir(), "dd")
+	aaa := filepath.Join(root, "aaa")
+	zzz := filepath.Join(root, "zzz")
+	removedFile := filepath.Join(aaa, "f1")
+	remainingFile := filepath.Join(zzz, "f2")
+	for _, dir := range []string{aaa, zzz} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{removedFile, remainingFile} {
+		if err := os.WriteFile(path, []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(zzz, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(zzz, 0o755) })
+
+	stdout, _, code := runCLI(t, "delete-file", "--path", root, "--recursive", "--confirm", "--format", "json")
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1\n%s", code, stdout)
+	}
+	if err := os.Chmod(zzz, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Message     string   `json:"message"`
+		Removed     []string `json:"removed"`
+		Remaining   []string `json:"remaining"`
+		Uninspected []string `json:"uninspected"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, stdout)
+	}
+	if want := []string{aaa, removedFile}; !reflect.DeepEqual(doc.Removed, want) {
+		t.Errorf("removed = %q, want %q", doc.Removed, want)
+	}
+	if want := []string{root, zzz}; !reflect.DeepEqual(doc.Remaining, want) {
+		t.Errorf("remaining = %q, want %q", doc.Remaining, want)
+	}
+	if want := []string{zzz}; !reflect.DeepEqual(doc.Uninspected, want) {
+		t.Errorf("uninspected = %q, want %q", doc.Uninspected, want)
+	}
+	for _, part := range []string{"removed", "remaining", "uninspected", zzz} {
+		if !strings.Contains(doc.Message, part) {
+			t.Errorf("message %q does not name %q", doc.Message, part)
+		}
+	}
+	if _, err := os.Lstat(removedFile); !os.IsNotExist(err) {
+		t.Errorf("readable sibling was not deleted: %v", err)
+	}
+	if _, err := os.Lstat(aaa); !os.IsNotExist(err) {
+		t.Errorf("readable sibling directory was not deleted: %v", err)
+	}
+	if _, err := os.Lstat(remainingFile); err != nil {
+		t.Errorf("file under the unreadable directory is not still there: %v", err)
+	}
+}
+
+// Review of epic 48 T1: os.RemoveAll removes an empty mode-000 directory
+// through its writable parent. Inspecting it first must not turn this clean
+// recursive delete into a failure or leave the tree behind.
+func TestDeleteFileCleanlyRemovesEmptyUnreadableDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-000 directory")
+	}
+	root := filepath.Join(t.TempDir(), "dd")
+	zzz := filepath.Join(root, "zzz")
+	if err := os.MkdirAll(zzz, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(zzz, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(zzz, 0o755) })
+
+	stdout, _, code := runCLI(t, "delete-file", "--path", root, "--recursive", "--confirm", "--format", "json")
+	if code != -1 {
+		t.Fatalf("exit = %d, want 0\n%s", code, stdout)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, stdout)
+	}
+	if doc["success"] != true || doc["message"] != "Delete completed successfully" {
+		t.Errorf("clean delete result changed:\n%s", stdout)
+	}
+	if _, err := os.Lstat(root); !os.IsNotExist(err) {
+		t.Errorf("cleanly deleted root still exists or cannot be checked: %v", err)
+	}
+}

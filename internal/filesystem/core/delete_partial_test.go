@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -59,5 +60,35 @@ func TestRemoveDirectoryTrackedIncludesPathsCreatedDuringDelete(t *testing.T) {
 	}
 	if _, err := os.Lstat(newFile); err != nil {
 		t.Errorf("the reported new path is not on disk: %v", err)
+	}
+}
+
+// Epic 48 T1 coverage: a delete can fail before it removes anything. Its
+// report must say "removed: none" and return an empty removed list, while
+// still naming the root that remains.
+func TestRemoveDirectoryTrackedReportsWhenNothingWasRemoved(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "dd")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	originalRemoveAll := removeAll
+	removeAll = func(string) error {
+		return &fs.PathError{Op: "unlinkat", Path: root, Err: fs.ErrPermission}
+	}
+	t.Cleanup(func() { removeAll = originalRemoveAll })
+
+	err := removeDirectoryTracked(root)
+	var partial *PartialDeleteError
+	if !errors.As(err, &partial) {
+		t.Fatalf("error = %v, want a PartialDeleteError", err)
+	}
+	if len(partial.Removed) != 0 {
+		t.Errorf("removed = %q, want none", partial.Removed)
+	}
+	if want := []string{root}; !reflect.DeepEqual(partial.Remaining, want) {
+		t.Errorf("remaining = %q, want %q", partial.Remaining, want)
+	}
+	if !strings.Contains(err.Error(), "removed: none") {
+		t.Errorf("error %q does not say no paths were removed", err)
 	}
 }
