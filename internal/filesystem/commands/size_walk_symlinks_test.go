@@ -51,8 +51,10 @@ func TestSizeWalksReportTheLinksTheyLeftOut(t *testing.T) {
 				t.Errorf("json symlinks = %v, want 1\n%s", payload.Symlinks, js)
 			}
 			text, _, _ := runCLI(t, append(c.args(linked), "--format", "text")...)
-			if !strings.Contains(firstLines(text, 1), "1 symlink left out") {
-				t.Errorf("text header does not say 1 symlink left out: %q", firstLines(text, 1))
+			// Epic 49 T2: the header says what happened — the links were left
+			// out of the totals — not a general claim about following links.
+			if !strings.Contains(firstLines(text, 1), "1 symlink left out of the totals") {
+				t.Errorf("text header does not say 1 symlink left out of the totals: %q", firstLines(text, 1))
 			}
 
 			out, _, _ = runCLI(t, c.args(plain)...)
@@ -73,11 +75,16 @@ func TestSizeWalksReportTheLinksTheyLeftOut(t *testing.T) {
 
 // The CLI test above walks a tree with one link, so it never reaches the
 // plural wording a tree with several links gets. Each count is pinned here.
+//
+// Epic 49 T2: the wording is "left out of the totals", scoping the note to
+// these walks' arithmetic. The old "not followed" read as a claim about every
+// command's link handling, which search-code does not make: it resolves a
+// link to a file and searches it.
 func TestSymlinksNoteWording(t *testing.T) {
 	for n, want := range map[int]string{
 		0: "",
-		1: " (1 symlink left out: not followed)",
-		2: " (2 symlinks left out: not followed)",
+		1: " (1 symlink left out of the totals)",
+		2: " (2 symlinks left out of the totals)",
 	} {
 		if got := symlinksNote(n); got != want {
 			t.Errorf("symlinksNote(%d) = %q, want %q", n, got, want)
