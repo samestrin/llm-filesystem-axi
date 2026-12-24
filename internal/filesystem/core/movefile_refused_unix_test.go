@@ -274,11 +274,10 @@ func raceAtDestination(t *testing.T, dst string, foreign func()) {
 // an earlier Lstat, so an entry another process put there before copyDir ran
 // was removed by the cleanup as if this call had made it. Only a mkdir this
 // call made counts; a foreign empty directory or file at the destination is
-// left alone when the move then fails.
+// left alone when the move then fails. The source is readable and the copy
+// failure is injected because epic 49 T1 refuses an unreadable source during
+// preflight, before this destination race can happen.
 func TestMoveFileFailedDirCopyKeepsAForeignDestination(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root reads a mode-300 directory")
-	}
 	for _, tc := range []struct {
 		name    string
 		foreign func(string)
@@ -288,16 +287,19 @@ func TestMoveFileFailedDirCopyKeepsAForeignDestination(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := filepath.Join(t.TempDir(), "tree")
-			if err := os.Mkdir(src, 0o300); err != nil {
+			if err := os.Mkdir(src, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { os.Chmod(src, 0o755) })
+			if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("ours"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			dst := filepath.Join(t.TempDir(), "one", "tree")
 			raceAtDestination(t, dst, func() { tc.foreign(dst) })
 			forceCopyFallback(t)
+			failTreeCopyAfter(t, 0)
 
 			if _, err := MoveFile(MoveFileOptions{Source: src, Destination: dst}); err == nil {
-				t.Fatal("MoveFile succeeded copying an unreadable directory")
+				t.Fatal("MoveFile succeeded with the copy failed")
 			}
 			if _, err := os.Lstat(dst); err != nil {
 				t.Errorf("foreign %s at %s removed by the cleanup: %v", tc.name, dst, err)
