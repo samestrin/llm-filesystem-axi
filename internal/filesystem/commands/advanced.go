@@ -54,16 +54,19 @@ func getDiskUsageCmd() *cobra.Command {
 }
 
 // symlinksNote is the text-format header counterpart of symlinks: the links a
-// size walk left out of its list and totals. Without it a text total that
-// excludes links reads as the whole tree (epic 46 T2).
+// size walk left out of the totals. Without it a text total that excludes
+// links reads as the whole tree (epic 46 T2). The wording scopes the note to
+// these walks' arithmetic (epic 49 T2): the old "not followed" read as a claim
+// about every command's link handling, and search-code resolves a link to a
+// file and searches it.
 func symlinksNote(n int) string {
 	switch n {
 	case 0:
 		return ""
 	case 1:
-		return " (1 symlink left out: not followed)"
+		return " (1 symlink left out of the totals)"
 	}
-	return fmt.Sprintf(" (%d symlinks left out: not followed)", n)
+	return fmt.Sprintf(" (%d symlinks left out of the totals)", n)
 }
 
 func findLargeFilesCmd() *cobra.Command {
