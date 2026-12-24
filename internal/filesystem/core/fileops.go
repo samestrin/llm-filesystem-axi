@@ -40,6 +40,9 @@ type FileOpResult struct {
 	// loop, a permission) sets neither.
 	TargetUntouched bool `json:"target_untouched,omitempty"`
 	Dangling        bool `json:"dangling,omitempty"`
+	// Removed and Remaining report the paths after a recursive delete failed.
+	Removed   []string `json:"removed,omitempty"`
+	Remaining []string `json:"remaining,omitempty"`
 }
 
 // CopyFileOptions contains input parameters for CopyFile
@@ -364,6 +367,10 @@ var copyTreeFile = copyFile
 // test can make that cleanup fail.
 var removePath = os.Remove
 
+// removeAll is os.RemoveAll, swappable so a test can change the tree during a
+// delete and verify the partial-failure report against the resulting disk.
+var removeAll = os.RemoveAll
+
 // renamePath is os.Rename, swappable so a test can force the copy fallback a
 // cross-filesystem move takes.
 var renamePath = os.Rename
@@ -605,6 +612,74 @@ func moveLink(src, dst, target string) error {
 	return nil
 }
 
+// PartialDeleteError reports the disk state after a recursive delete stopped.
+// Removed and Remaining contain every path found before and after the attempt.
+type PartialDeleteError struct {
+	Removed   []string
+	Remaining []string
+	Err       error
+}
+
+func (e *PartialDeleteError) Error() string {
+	return fmt.Sprintf("failed to delete directory: %v; removed: %s; remaining: %s",
+		e.Err, formatDeletePaths(e.Removed), formatDeletePaths(e.Remaining))
+}
+
+func (e *PartialDeleteError) Unwrap() error { return e.Err }
+
+// DiagnosticFields lets the CLI retain the lists in its structured error.
+func (e *PartialDeleteError) DiagnosticFields() map[string]interface{} {
+	return map[string]interface{}{"removed": e.Removed, "remaining": e.Remaining}
+}
+
+func formatDeletePaths(paths []string) string {
+	if len(paths) == 0 {
+		return "none"
+	}
+	return strings.Join(paths, ", ")
+}
+
+// removeDirectoryTracked compares the tree around RemoveAll only when the
+// remove fails. WalkDir does not follow links, matching RemoveAll's behavior.
+func removeDirectoryTracked(root string) error {
+	before, err := directoryPaths(root)
+	if err != nil {
+		return fmt.Errorf("failed to delete directory: cannot inspect it first: %w", err)
+	}
+	if err := removeAll(root); err != nil {
+		after, inspectErr := directoryPaths(root)
+		if inspectErr != nil {
+			return fmt.Errorf("failed to delete directory: %w; could not determine removed and remaining paths: %v", err, inspectErr)
+		}
+		remaining := make(map[string]struct{}, len(after))
+		for _, path := range after {
+			remaining[path] = struct{}{}
+		}
+		removed := make([]string, 0, len(before))
+		for _, path := range before {
+			if _, stillThere := remaining[path]; !stillThere {
+				removed = append(removed, path)
+			}
+		}
+		return &PartialDeleteError{Removed: removed, Remaining: after, Err: err}
+	}
+	return nil
+}
+
+func directoryPaths(root string) ([]string, error) {
+	paths := make([]string, 0)
+	if err := filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		paths = append(paths, path)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return paths, nil
+}
+
 // DeleteFileOptions contains input parameters for DeleteFile
 type DeleteFileOptions struct {
 	Path        string
@@ -675,8 +750,8 @@ func DeleteFile(opts DeleteFileOptions) (*FileOpResult, error) {
 	yes := true
 	if info.IsDir() {
 		if opts.Recursive {
-			if err := os.RemoveAll(normalizedPath); err != nil {
-				return nil, fmt.Errorf("failed to delete directory: %w", err)
+			if err := removeDirectoryTracked(normalizedPath); err != nil {
+				return nil, err
 			}
 		} else {
 			if err := os.Remove(normalizedPath); err != nil {
@@ -764,6 +839,11 @@ func BatchFileOperations(opts BatchFileOperationsOptions) (*BatchOpResult, error
 		if err != nil {
 			opResult.Success = false
 			opResult.Message = err.Error()
+			var partial *PartialDeleteError
+			if errors.As(err, &partial) {
+				opResult.Removed = partial.Removed
+				opResult.Remaining = partial.Remaining
+			}
 			failed++
 		} else {
 			opResult = *result

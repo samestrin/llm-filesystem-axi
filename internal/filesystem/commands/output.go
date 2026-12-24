@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -321,19 +322,36 @@ func renderError(f Format, compact bool, err error, steps []string) string {
 		return "Error: " + err.Error()
 	case FormatJSON:
 		if compact {
-			b, _ := json.Marshal(injectNextSteps(map[string]interface{}{"err": true, "msg": err.Error()}, steps))
+			b, _ := json.Marshal(injectNextSteps(diagnosticPayload(err, true), steps))
 			return string(b)
 		}
-		b, _ := json.MarshalIndent(injectNextSteps(map[string]interface{}{"error": true, "message": err.Error()}, steps), "", "  ")
+		b, _ := json.MarshalIndent(injectNextSteps(diagnosticPayload(err, false), steps), "", "  ")
 		return string(b)
 	case FormatTOON:
-		s, encErr := encodeTOON(map[string]interface{}{"error": true, "message": err.Error()})
+		payload := diagnosticPayload(err, false)
+		s, encErr := encodeTOON(payload)
 		if encErr != nil {
-			b, _ := json.Marshal(map[string]interface{}{"error": true, "message": err.Error()})
+			b, _ := json.Marshal(payload)
 			return string(b)
 		}
 		return s
 	default:
 		return "Error: " + err.Error()
 	}
+}
+
+// diagnosticPayload retains machine-readable details carried by an error,
+// such as the paths a partial delete removed and left behind.
+func diagnosticPayload(err error, compact bool) map[string]interface{} {
+	payload := map[string]interface{}{"error": true, "message": err.Error()}
+	if compact {
+		payload = map[string]interface{}{"err": true, "msg": err.Error()}
+	}
+	var detailed interface{ DiagnosticFields() map[string]interface{} }
+	if errors.As(err, &detailed) {
+		for key, value := range detailed.DiagnosticFields() {
+			payload[key] = value
+		}
+	}
+	return payload
 }
