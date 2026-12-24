@@ -40,9 +40,11 @@ type FileOpResult struct {
 	// loop, a permission) sets neither.
 	TargetUntouched bool `json:"target_untouched,omitempty"`
 	Dangling        bool `json:"dangling,omitempty"`
-	// Removed and Remaining report the paths after a recursive delete failed.
-	Removed   []string `json:"removed,omitempty"`
-	Remaining []string `json:"remaining,omitempty"`
+	// Removed, Remaining and Uninspected report the paths after a recursive
+	// delete failed.
+	Removed     []string `json:"removed,omitempty"`
+	Remaining   []string `json:"remaining,omitempty"`
+	Uninspected []string `json:"uninspected,omitempty"`
 }
 
 // CopyFileOptions contains input parameters for CopyFile
@@ -613,23 +615,33 @@ func moveLink(src, dst, target string) error {
 }
 
 // PartialDeleteError reports the disk state after a recursive delete stopped.
-// Removed and Remaining contain every path found before and after the attempt.
+// Uninspected names directories whose contents could not be read, so no claim
+// is made about the paths below them.
 type PartialDeleteError struct {
-	Removed   []string
-	Remaining []string
-	Err       error
+	Removed     []string
+	Remaining   []string
+	Uninspected []string
+	Err         error
 }
 
 func (e *PartialDeleteError) Error() string {
-	return fmt.Sprintf("failed to delete directory: %v; removed: %s; remaining: %s",
+	msg := fmt.Sprintf("failed to delete directory: %v; removed: %s; remaining: %s",
 		e.Err, formatDeletePaths(e.Removed), formatDeletePaths(e.Remaining))
+	if len(e.Uninspected) > 0 {
+		msg += "; uninspected: " + strings.Join(e.Uninspected, ", ")
+	}
+	return msg
 }
 
 func (e *PartialDeleteError) Unwrap() error { return e.Err }
 
 // DiagnosticFields lets the CLI retain the lists in its structured error.
 func (e *PartialDeleteError) DiagnosticFields() map[string]interface{} {
-	return map[string]interface{}{"removed": e.Removed, "remaining": e.Remaining}
+	fields := map[string]interface{}{"removed": e.Removed, "remaining": e.Remaining}
+	if len(e.Uninspected) > 0 {
+		fields["uninspected"] = e.Uninspected
+	}
+	return fields
 }
 
 func formatDeletePaths(paths []string) string {
@@ -639,45 +651,80 @@ func formatDeletePaths(paths []string) string {
 	return strings.Join(paths, ", ")
 }
 
-// removeDirectoryTracked compares the tree around RemoveAll only when the
-// remove fails. WalkDir does not follow links, matching RemoveAll's behavior.
+// removeDirectoryTracked always attempts the delete. Both inspections are
+// best-effort: an unreadable directory is reported, never allowed to turn the
+// delete into a no-op or to discard the report after the delete fails.
 func removeDirectoryTracked(root string) error {
-	before, err := directoryPaths(root)
-	if err != nil {
-		return fmt.Errorf("failed to delete directory: cannot inspect it first: %w", err)
-	}
+	before, beforeUninspected := directoryPaths(root)
 	if err := removeAll(root); err != nil {
-		after, inspectErr := directoryPaths(root)
-		if inspectErr != nil {
-			return fmt.Errorf("failed to delete directory: %w; could not determine removed and remaining paths: %v", err, inspectErr)
-		}
+		after, afterUninspected := directoryPaths(root)
 		remaining := make(map[string]struct{}, len(after))
 		for _, path := range after {
 			remaining[path] = struct{}{}
 		}
+		uninspected := make([]string, 0, len(beforeUninspected)+len(afterUninspected))
+		for _, paths := range [][]string{beforeUninspected, afterUninspected} {
+			for _, path := range paths {
+				if _, stillThere := remaining[path]; stillThere {
+					uninspected = appendUniquePath(uninspected, path)
+				}
+			}
+		}
 		removed := make([]string, 0, len(before))
 		for _, path := range before {
-			if _, stillThere := remaining[path]; !stillThere {
+			if _, stillThere := remaining[path]; stillThere {
+				continue
+			}
+			unknown := false
+			for _, dir := range uninspected {
+				if pathAtOrBelow(path, dir) {
+					unknown = true
+					break
+				}
+			}
+			if !unknown {
 				removed = append(removed, path)
 			}
 		}
-		return &PartialDeleteError{Removed: removed, Remaining: after, Err: err}
+		return &PartialDeleteError{Removed: removed, Remaining: after, Uninspected: uninspected, Err: err}
 	}
 	return nil
 }
 
-func directoryPaths(root string) ([]string, error) {
-	paths := make([]string, 0)
-	if err := filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+// directoryPaths lists what it can read and the directories it cannot. A path
+// that vanishes during the walk is left out; WalkDir does not follow links.
+func directoryPaths(root string) (paths, uninspected []string) {
+	paths = make([]string, 0)
+	uninspected = make([]string, 0)
+	_ = filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			if len(paths) > 0 && paths[len(paths)-1] == path {
+				paths = paths[:len(paths)-1]
+			}
+			return nil
 		}
-		paths = append(paths, path)
+		if err != nil {
+			paths = appendUniquePath(paths, path)
+			uninspected = appendUniquePath(uninspected, path)
+			return nil
+		}
+		paths = appendUniquePath(paths, path)
 		return nil
-	}); err != nil {
-		return nil, err
+	})
+	return paths, uninspected
+}
+
+func appendUniquePath(paths []string, path string) []string {
+	for _, existing := range paths {
+		if existing == path {
+			return paths
+		}
 	}
-	return paths, nil
+	return append(paths, path)
+}
+
+func pathAtOrBelow(path, dir string) bool {
+	return path == dir || strings.HasPrefix(path, dir+string(os.PathSeparator))
 }
 
 // DeleteFileOptions contains input parameters for DeleteFile
@@ -843,6 +890,7 @@ func BatchFileOperations(opts BatchFileOperationsOptions) (*BatchOpResult, error
 			if errors.As(err, &partial) {
 				opResult.Removed = partial.Removed
 				opResult.Remaining = partial.Remaining
+				opResult.Uninspected = partial.Uninspected
 			}
 			failed++
 		} else {
