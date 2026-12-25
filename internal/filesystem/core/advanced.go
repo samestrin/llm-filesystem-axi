@@ -665,7 +665,7 @@ func ExtractArchive(opts ExtractArchiveOptions) (*ExtractResult, error) {
 	}
 
 	if !opts.Confirm {
-		n, sample, err := extractReplacements(normalizedArchive, normalizedDest, realDest, tally.maxEntries)
+		n, sample, err := extractReplacements(normalizedArchive, normalizedDest, realDest, tally.maxEntries, tally.maxBytes)
 		if err != nil {
 			return nil, fmt.Errorf("failed to extract archive: %w", err)
 		}
@@ -704,8 +704,8 @@ func ExtractArchive(opts ExtractArchiveOptions) (*ExtractResult, error) {
 }
 
 // extractReplacementScan is the read-only pass over an archive's entry list.
-// It applies the entry cap and target resolution exactly as extraction does,
-// but counts only regular files that already exist at the resolved target.
+// It applies both caps and target resolution exactly as extraction does, but
+// counts only regular files that already exist at the resolved target.
 type extractReplacementScan struct {
 	destination string
 	realDest    string
@@ -714,14 +714,24 @@ type extractReplacementScan struct {
 	sample      []string
 }
 
-func (s *extractReplacementScan) note(name string) {
+// note accounts for one regular file entry and reports whether the real run
+// would continue past it. The entry that crosses the byte cap is where both the
+// scan and extraction stop; its declared size is enough, without reading it.
+func (s *extractReplacementScan) note(name string, size uint64) bool {
 	path, isDest, err := entryTarget(s.destination, s.realDest, name)
 	if err != nil || isDest {
-		return
+		return true
+	}
+	if s.entries.maxBytes >= 0 {
+		remaining := uint64(s.entries.maxBytes - s.entries.bytes)
+		if size > remaining {
+			return false
+		}
+		s.entries.bytes += int64(size)
 	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return
+		return true
 	}
 	s.files++
 	if len(s.sample) < 5 {
@@ -730,16 +740,17 @@ func (s *extractReplacementScan) note(name string) {
 			s.sample = append(s.sample, rel)
 		}
 	}
+	return true
 }
 
 // extractReplacements reads the archive without opening or writing any file
 // entry. A malformed tar stream is left for the real run to report, as before;
 // replacements found before that point still make the unconfirmed run unsafe.
-func extractReplacements(archive, destination, realDest string, maxEntries int) (int, []string, error) {
+func extractReplacements(archive, destination, realDest string, maxEntries int, maxBytes int64) (int, []string, error) {
 	scan := extractReplacementScan{
 		destination: destination,
 		realDest:    realDest,
-		entries:     extractTally{maxEntries: maxEntries},
+		entries:     extractTally{maxEntries: maxEntries, maxBytes: maxBytes},
 	}
 
 	switch {
@@ -756,7 +767,9 @@ func extractReplacements(archive, destination, realDest string, maxEntries int) 
 			if file.FileInfo().IsDir() || file.Mode()&os.ModeSymlink != 0 {
 				continue
 			}
-			scan.note(file.Name)
+			if !scan.note(file.Name, file.UncompressedSize64) {
+				break
+			}
 		}
 	case strings.HasSuffix(archive, ".tar.gz"), strings.HasSuffix(archive, ".tgz"):
 		file, err := os.Open(archive)
@@ -781,8 +794,8 @@ func extractReplacements(archive, destination, realDest string, maxEntries int) 
 			if !scan.entries.admit(header.Name) {
 				break
 			}
-			if header.Typeflag == tar.TypeReg {
-				scan.note(header.Name)
+			if header.Typeflag == tar.TypeReg && !scan.note(header.Name, uint64(header.Size)) {
+				break
 			}
 		}
 	}
