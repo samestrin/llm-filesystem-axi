@@ -142,3 +142,60 @@ func TestExtractArchiveHelpOffersConfirm(t *testing.T) {
 		t.Errorf("extract-archive help does not document the replacement gate:\n%s", out)
 	}
 }
+
+// The real run stops at the first entry that crosses --max-bytes and never reads
+// later entries. The preflight must stop there too, rather than asking to
+// replace a later path that extraction would not touch.
+func TestExtractArchivePreflightStopsAtByteCap(t *testing.T) {
+	for _, archiveFmt := range []string{"zip", "tar.gz"} {
+		t.Run(archiveFmt, func(t *testing.T) {
+			dest := t.TempDir()
+			mustWrite(t, filepath.Join(dest, "a.txt"), "old")
+			archive := writeArchive(t, archiveFmt, [][2]string{
+				{"big.txt", strings.Repeat("x", 5000)},
+				{"a.txt", "new"},
+			})
+
+			out, _, code := runCLI(t, "extract-archive", "--archive", archive, "--dest", dest, "--max-bytes", "1000")
+
+			if code != 1 {
+				t.Errorf("exit = %d, want the capped run's exit 1\n%s", code, out)
+			}
+			for _, want := range []string{"files_extracted: 0", "failed: 1", "truncated: true"} {
+				if !hasTOONLine(out, want) {
+					t.Errorf("TOON output lacks %q:\n%s", want, out)
+				}
+			}
+			if !strings.Contains(out, "big.txt") || strings.Contains(out, "would replace") {
+				t.Errorf("the cap failure names the wrong entry or became a replacement refusal:\n%s", out)
+			}
+			if got := readString(t, filepath.Join(dest, "a.txt")); got != "old" {
+				t.Errorf("a.txt = %q, want the unread entry's original bytes", got)
+			}
+			if _, err := os.Lstat(filepath.Join(dest, "big.txt")); !os.IsNotExist(err) {
+				t.Errorf("the capped partial file remains (Lstat error = %v)", err)
+			}
+		})
+	}
+}
+
+// A corrupt zip must retain the extractor's archive error even when the new
+// preflight opens it first. This pins behavior that already holds in the scan.
+func TestExtractArchiveRejectsCorruptZipWithoutConfirm(t *testing.T) {
+	root := t.TempDir()
+	archive := filepath.Join(root, "broken.zip")
+	if err := os.WriteFile(archive, []byte("not a zip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(root, "out")
+
+	out, _, code := runCLI(t, "extract-archive", "--archive", archive, "--dest", dest)
+
+	if code != 1 {
+		t.Errorf("exit = %d, want 1 for an unreadable archive\n%s", code, out)
+	}
+	if !strings.Contains(out, "failed to extract archive") {
+		t.Errorf("the archive open error is missing:\n%s", out)
+	}
+	assertDestinationEmpty(t, dest)
+}
