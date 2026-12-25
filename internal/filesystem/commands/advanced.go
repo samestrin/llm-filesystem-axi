@@ -271,11 +271,13 @@ func extractArchiveCmd() *cobra.Command {
 	var archive, destination string
 	var maxBytes int64
 	var maxEntries int
+	var confirm bool
 
 	cmd := &cobra.Command{
 		Use:   "extract-archive",
 		Short: "Extract an archive",
-		Long: fmt.Sprintf("Extracts a zip or tar.gz archive to a destination. Against decompression bombs, "+
+		Long: fmt.Sprintf("Extracts a zip or tar.gz archive to a destination. "+
+			"Replacing files that already exist in the destination requires --confirm. Against decompression bombs, "+
 			"extraction stops at %d bytes written in total (--max-bytes) or %d entries (--max-entries); "+
 			"the entry that crosses a cap fails, its partial file is removed, the result carries truncated: true, "+
 			"and the run exits 1. Pass -1 to lift a cap.",
@@ -304,6 +306,7 @@ func extractArchiveCmd() *cobra.Command {
 				MaxBytes:    maxBytes,
 				MaxEntries:  maxEntries,
 				AllowedDirs: GetAllowedDirs(),
+				Confirm:     confirm,
 			})
 			if err != nil {
 				OutputError(err)
@@ -344,6 +347,7 @@ func extractArchiveCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&archive, "archive", "", "Archive file path (required)")
 	cmd.Flags().StringVar(&destination, "dest", "", "Destination directory (required)")
+	cmd.Flags().BoolVar(&confirm, "confirm", false, "Confirm replacing files that already exist in --dest")
 	cmd.Flags().Int64Var(&maxBytes, "max-bytes", core.DefaultExtractMaxBytes, "Stop once this many bytes are written in total (-1: no limit)")
 	cmd.Flags().IntVar(&maxEntries, "max-entries", core.DefaultExtractMaxEntries, "Stop once the archive holds more than this many entries (-1: no limit)")
 	cmd.MarkFlagRequired("archive")
