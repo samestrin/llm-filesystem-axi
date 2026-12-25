@@ -531,6 +531,8 @@ type ExtractArchiveOptions struct {
 	MaxBytes    int64 // total bytes written; 0 = DefaultExtractMaxBytes, <0 = no limit
 	MaxEntries  int   // entries read; 0 = DefaultExtractMaxEntries, <0 = no limit
 	AllowedDirs []string
+	// Confirm allows replacing regular files that already exist in Destination.
+	Confirm bool
 }
 
 // The decompression-bomb caps. Each entry used to be copied with an unbounded
@@ -580,6 +582,9 @@ type extractTally struct {
 
 	// Compression only: inputs that are not regular files, never opened.
 	skipped SkipReport
+
+	// Extraction only: whether an existing regular file may be replaced.
+	confirm bool
 }
 
 // admit counts one archive entry against the entry cap. It returns false once
@@ -651,12 +656,26 @@ func ExtractArchive(opts ExtractArchiveOptions) (*ExtractResult, error) {
 		return nil, fmt.Errorf("failed to resolve destination directory: %w", err)
 	}
 
-	tally := extractTally{maxBytes: opts.MaxBytes, maxEntries: opts.MaxEntries}
+	tally := extractTally{maxBytes: opts.MaxBytes, maxEntries: opts.MaxEntries, confirm: opts.Confirm}
 	if tally.maxBytes == 0 {
 		tally.maxBytes = DefaultExtractMaxBytes
 	}
 	if tally.maxEntries == 0 {
 		tally.maxEntries = DefaultExtractMaxEntries
+	}
+
+	if !opts.Confirm {
+		n, sample, err := extractReplacements(normalizedArchive, normalizedDest, realDest, tally.maxEntries)
+		if err != nil {
+			return nil, fmt.Errorf("failed to extract archive: %w", err)
+		}
+		if n > 0 {
+			return nil, &UsageError{
+				msg: fmt.Sprintf("extract would replace %d existing file(s) in the destination (%s), which requires --confirm",
+					n, strings.Join(sample, ", ")),
+				Hint: "Replace them: re-run the same command with --confirm",
+			}
+		}
 	}
 
 	// Detect format
@@ -682,6 +701,92 @@ func ExtractArchive(opts ExtractArchiveOptions) (*ExtractResult, error) {
 		Truncated:      tally.stopped,
 		Success:        tally.failed == 0,
 	}, nil
+}
+
+// extractReplacementScan is the read-only pass over an archive's entry list.
+// It applies the entry cap and target resolution exactly as extraction does,
+// but counts only regular files that already exist at the resolved target.
+type extractReplacementScan struct {
+	destination string
+	realDest    string
+	entries     extractTally
+	files       int
+	sample      []string
+}
+
+func (s *extractReplacementScan) note(name string) {
+	path, isDest, err := entryTarget(s.destination, s.realDest, name)
+	if err != nil || isDest {
+		return
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return
+	}
+	s.files++
+	if len(s.sample) < 5 {
+		rel, err := filepath.Rel(s.destination, path)
+		if err == nil {
+			s.sample = append(s.sample, rel)
+		}
+	}
+}
+
+// extractReplacements reads the archive without opening or writing any file
+// entry. A malformed tar stream is left for the real run to report, as before;
+// replacements found before that point still make the unconfirmed run unsafe.
+func extractReplacements(archive, destination, realDest string, maxEntries int) (int, []string, error) {
+	scan := extractReplacementScan{
+		destination: destination,
+		realDest:    realDest,
+		entries:     extractTally{maxEntries: maxEntries},
+	}
+
+	switch {
+	case strings.HasSuffix(archive, ".zip"):
+		reader, err := zip.OpenReader(archive)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer reader.Close()
+		for _, file := range reader.File {
+			if !scan.entries.admit(file.Name) {
+				break
+			}
+			if file.FileInfo().IsDir() || file.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			scan.note(file.Name)
+		}
+	case strings.HasSuffix(archive, ".tar.gz"), strings.HasSuffix(archive, ".tgz"):
+		file, err := os.Open(archive)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer file.Close()
+		gzipReader, err := gzip.NewReader(file)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer gzipReader.Close()
+		tarReader := tar.NewReader(gzipReader)
+		for {
+			header, err := tarReader.Next()
+			if err != nil {
+				break
+			}
+			if header.Typeflag == tar.TypeXGlobalHeader {
+				continue
+			}
+			if !scan.entries.admit(header.Name) {
+				break
+			}
+			if header.Typeflag == tar.TypeReg {
+				scan.note(header.Name)
+			}
+		}
+	}
+	return scan.files, scan.sample, nil
 }
 
 var errEntryEscapes = errors.New("refused: resolves outside the destination")
@@ -747,6 +852,10 @@ var createExtractedFile = func(path string) (io.WriteCloser, error) {
 	return os.Create(path)
 }
 
+// Tests inject an Lstat failure to prove that an unconfirmed recheck fails the
+// entry instead of proceeding to os.Create with an unknown destination state.
+var extractDestinationLstat = os.Lstat
+
 // writeEntry writes one regular file and counts it. Every error is the
 // entry's failure: mkdir, create, copy and close were each discarded once, and
 // a dropped Close error is how a write that never reached the disk got counted.
@@ -756,6 +865,10 @@ var createExtractedFile = func(path string) (io.WriteCloser, error) {
 // link planted in the destination made the entry write outside it. The parent
 // is resolved again once MkdirAll has made it, so it is the directory that now
 // exists, not the one entryTarget saw, that must be inside realDest.
+//
+// Without confirmation, Lstat also rechecks the preflight's answer immediately
+// before creation. A path that appeared in between, including an earlier entry
+// with the same name, fails this entry instead of being replaced silently.
 func writeEntry(path, entry, realDest string, r io.Reader, tally *extractTally) {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		tally.fail(entry, err)
@@ -766,11 +879,21 @@ func writeEntry(path, entry, realDest string, r io.Reader, tally *extractTally) 
 		return
 	}
 
-	prior, statErr := os.Lstat(path)
+	prior, statErr := extractDestinationLstat(path)
 	existed := statErr == nil
 	if existed && prior.Mode()&os.ModeSymlink != 0 {
 		tally.fail(entry, fmt.Errorf("refused: destination path is a symlink"))
 		return
+	}
+	if !tally.confirm {
+		if existed {
+			tally.fail(entry, fmt.Errorf("destination %s already exists; replacing it requires --confirm", path))
+			return
+		}
+		if statErr != nil && !os.IsNotExist(statErr) {
+			tally.fail(entry, fmt.Errorf("cannot recheck destination %s: %w", path, statErr))
+			return
+		}
 	}
 
 	out, err := createExtractedFile(path)

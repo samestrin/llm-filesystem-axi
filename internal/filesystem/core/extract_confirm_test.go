@@ -12,6 +12,50 @@ import (
 // The replacement preflight must use the real run's entry cap and bound its
 // path sample. Otherwise a caller can be asked to replace entries extraction
 // will never reach, or receive an unbounded list from a hostile archive.
+// The preflight cannot see a path that appears afterward. An unconfirmed writer
+// must recheck the destination and treat either an existing path or an Lstat
+// failure as that entry's failure, leaving its original bytes untouched.
+func TestWriteEntryRechecksDestinationWithoutConfirm(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		lstatErr error
+		want     string
+	}{
+		{name: "existing destination", want: "--confirm"},
+		{name: "Lstat error", lstatErr: errors.New("injected Lstat failure"), want: "injected Lstat failure"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dest := t.TempDir()
+			path := filepath.Join(dest, "a.txt")
+			if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			origLstat := extractDestinationLstat
+			extractDestinationLstat = func(candidate string) (os.FileInfo, error) {
+				if candidate == path && test.lstatErr != nil {
+					return nil, test.lstatErr
+				}
+				return origLstat(candidate)
+			}
+			t.Cleanup(func() { extractDestinationLstat = origLstat })
+			tally := extractTally{maxBytes: -1, maxEntries: -1}
+
+			writeEntry(path, "a.txt", dest, strings.NewReader("new"), &tally)
+
+			if tally.failed != 1 || tally.extracted != 0 || tally.overwritten != 0 {
+				t.Errorf("tally = %+v, want one failed entry and no write", tally)
+			}
+			if len(tally.failures) != 1 || !strings.HasPrefix(tally.failures[0], "a.txt: ") || !strings.Contains(tally.failures[0], test.want) {
+				t.Errorf("failures = %q, want one naming a.txt and %q", tally.failures, test.want)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || string(got) != "old" {
+				t.Errorf("a.txt = %q, %v; want its original content", got, err)
+			}
+		})
+	}
+}
+
 func TestExtractArchiveReplacementPreflightMessage(t *testing.T) {
 	for _, f := range archiveFormats {
 		t.Run(f.name, func(t *testing.T) {

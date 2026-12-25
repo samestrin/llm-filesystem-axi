@@ -717,9 +717,9 @@ func TestExtractArchiveTreatsTheDestinationEntryAsANoOp(t *testing.T) {
 	})
 }
 
-// os.Create truncated an existing file without a word. The epic reports
-// overwrites rather than gating them (owner decision Q1), so the count has to
-// be there — and a new file must not inflate it.
+// os.Create truncated an existing file without a word. Epic 04 reported that
+// overwrite; epic 50 now requires confirmation first. With confirmation the
+// count still has to be there — and a new file must not inflate it.
 func TestExtractArchiveCountsOverwrites(t *testing.T) {
 	for _, f := range archiveFormats {
 		t.Run(f.name, func(t *testing.T) {
@@ -732,7 +732,10 @@ func TestExtractArchiveCountsOverwrites(t *testing.T) {
 				{name: "fresh.txt", body: "fresh"},
 			})
 
-			res := extract(t, archive, dest)
+			res, err := ExtractArchive(ExtractArchiveOptions{Archive: archive, Destination: dest, Confirm: true})
+			if err != nil {
+				t.Fatalf("ExtractArchive with confirmation: %v", err)
+			}
 
 			if res.Overwritten != 1 {
 				t.Errorf("overwritten = %d, want 1 (ok.txt existed, fresh.txt did not)", res.Overwritten)
