@@ -39,8 +39,14 @@ func TestWriteEntryRechecksDestinationWithoutConfirm(t *testing.T) {
 			}
 			t.Cleanup(func() { extractDestinationLstat = origLstat })
 			tally := extractTally{maxBytes: -1, maxEntries: -1}
+			// macOS /tmp is a symlink; ExtractArchive supplies writeEntry the
+			// resolved destination, so this direct call must do the same.
+			realDest, err := filepath.EvalSymlinks(dest)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-			writeEntry(path, "a.txt", dest, strings.NewReader("new"), &tally)
+			writeEntry(path, "a.txt", realDest, strings.NewReader("new"), &tally)
 
 			if tally.failed != 1 || tally.extracted != 0 || tally.overwritten != 0 {
 				t.Errorf("tally = %+v, want one failed entry and no write", tally)
