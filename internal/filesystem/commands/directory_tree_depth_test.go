@@ -25,7 +25,15 @@ func TestGetDirectoryTreeReportsDepthLimitInDefaultViews(t *testing.T) {
 	if !hasTOONLine(toon, "depth_limited: 1") {
 		t.Errorf("TOON lacks depth_limited: 1:\n%s", toon)
 	}
-	if !strings.Contains(toon, "truncated: true") {
+	// Nested children use TOON's compact table form, so the marker is a column
+	// and its value is the last field in b's row rather than "truncated: true".
+	truncatedRow := false
+	for _, line := range strings.Split(toon, "\n") {
+		if strings.Contains(line, ",b,") && strings.HasSuffix(strings.TrimSpace(line), ",true") {
+			truncatedRow = true
+		}
+	}
+	if !strings.Contains(toon, "children[1]{is_dir,name,size,truncated}:") || !truncatedRow {
 		t.Errorf("default TOON children projection dropped truncated:\n%s", toon)
 	}
 	if !strings.Contains(toon, wantHelp) {
@@ -42,11 +50,22 @@ func TestGetDirectoryTreeReportsDepthLimitInDefaultViews(t *testing.T) {
 
 	shallowArgs := []string{"get-directory-tree", "--path", root, "--depth", "3"}
 	shallowTOON, _, _ := runCLI(t, shallowArgs...)
-	if hasTOONField(shallowTOON, "depth_limited") || strings.Contains(shallowTOON, "truncated: true") || strings.Contains(shallowTOON, "were not expanded") {
+	if hasTOONField(shallowTOON, "depth_limited") || strings.Contains(shallowTOON, "{is_dir,name,size,truncated}") || strings.Contains(shallowTOON, "were not expanded") {
 		t.Errorf("uncut TOON tree carries a depth marker:\n%s", shallowTOON)
 	}
 	shallowText, _, _ := runCLI(t, append(shallowArgs, "--format", "text")...)
 	if strings.Contains(shallowText, "were not expanded") {
 		t.Errorf("uncut text tree carries depth help:\n%s", shallowText)
+	}
+
+	// Explicit zero selects the core's default depth. Naming zero in the help
+	// would send the caller to raise a limit that was never applied.
+	defaultRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(defaultRoot, "a", "b", "c", "d", "e", "f"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defaultDepth, _, _ := runCLI(t, "get-directory-tree", "--path", defaultRoot, "--depth", "0")
+	if !strings.Contains(defaultDepth, "1 directories at --depth 5 were not expanded: raise --depth") {
+		t.Errorf("explicit zero depth does not name the effective default depth 5:\n%s", defaultDepth)
 	}
 }
