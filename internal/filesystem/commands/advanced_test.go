@@ -321,7 +321,8 @@ func TestExtractArchiveReportsAPartialRun(t *testing.T) {
 
 // The other side of the partial-run exit: a clean run — including the `./`
 // entry `tar czf x.tgz -C dir .` writes — must still exit 0 with failed: 0, or
-// exit 1 stops meaning anything. An overwrite is reported, not failed.
+// exit 1 stops meaning anything. Epic 50 gates an overwrite behind --confirm,
+// then reports it rather than counting it as failed.
 func TestExtractArchiveCleanRunExitsZero(t *testing.T) {
 	for _, archiveFmt := range []string{"zip", "tar.gz"} {
 		t.Run(archiveFmt, func(t *testing.T) {
@@ -331,7 +332,7 @@ func TestExtractArchiveCleanRunExitsZero(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			out, _, code := runCLI(t, "extract-archive", "--archive", archive, "--dest", dest)
+			out, _, code := runCLI(t, "extract-archive", "--archive", archive, "--dest", dest, "--confirm")
 
 			if code != -1 && code != 0 {
 				t.Errorf("a clean run exited %d:\n%s", code, out)
