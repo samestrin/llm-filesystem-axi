@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	goaxi "github.com/samestrin/go-axi"
@@ -233,12 +234,27 @@ func extractLinesCmd() *cobra.Command {
 				OutputError(err)
 				return
 			}
-			OutputResult(result, func() string {
-				if result.Binary {
-					return result.Note
-				}
-				return result.Content
-			})
+			OutputResultAXI(result, nil,
+				func() []string {
+					// Only for a pattern that was searched for and missed:
+					// --lines and a range win over --pattern, and a binary
+					// file's lines were never searched.
+					if pattern == "" || len(lineNumbers) > 0 || startLine > 0 || result.Binary || result.Lines > 0 {
+						return nil
+					}
+					return []string{
+						"Search the file's directory, ignoring case: llm-filesystem search-code --path " +
+							shellQuote(filepath.Dir(result.Path)) + " --pattern " + shellQuote(pattern) + " --ignore-case",
+					}
+				},
+				func() string {
+					// Empty content comes with a note saying why: a binary
+					// file, lines past the end, a pattern with no match.
+					if result.Content == "" {
+						return result.Note
+					}
+					return result.Content
+				})
 		},
 	}
 

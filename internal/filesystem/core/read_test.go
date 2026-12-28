@@ -894,6 +894,14 @@ func TestExtractLinesPastTheEndOnEveryPath(t *testing.T) {
 		{"single-line range", ExtractLinesOptions{Path: three, StartLine: 4, EndLine: 4}, 3, "line 4 is past the end: the file has 3 lines"},
 		{"empty file", ExtractLinesOptions{Path: empty, StartLine: 1, EndLine: 2}, 0, "lines 1-2 are past the end: the file has 0 lines"},
 		{"one-line file", ExtractLinesOptions{Path: one, LineNumbers: []int{2, 5}}, 1, "lines 2, 5 are past the end: the file has 1 line"},
+		// Epic 53 T1: a pattern that matched nothing says so. --lines and a
+		// range win over --pattern, so there the pattern is not what missed.
+		{"pattern no match", ExtractLinesOptions{Path: three, Pattern: "zzz"}, 3, `no line matches "zzz": the file has 3 lines`},
+		{"pattern no match, end alone", ExtractLinesOptions{Path: three, EndLine: 2, Pattern: "zzz"}, 3, `no line matches "zzz": the file has 3 lines`},
+		{"pattern no match, one-line file", ExtractLinesOptions{Path: one, Pattern: "zzz"}, 1, `no line matches "zzz": the file has 1 line`},
+		{"pattern no match, empty file", ExtractLinesOptions{Path: empty, Pattern: "zzz"}, 0, `no line matches "zzz": the file has 0 lines`},
+		{"pattern match", ExtractLinesOptions{Path: three, Pattern: "b"}, 0, ""},
+		{"lines over a pattern", ExtractLinesOptions{Path: three, LineNumbers: []int{0}, Pattern: "zzz"}, 0, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

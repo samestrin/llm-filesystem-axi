@@ -926,9 +926,10 @@ type ExtractLinesOptions struct {
 // the same field ReadFileResult carries for a read past the end.
 //
 // TotalLines is the file's line count, set only when the request ran past the
-// last line: with Note when nothing requested exists, alone when a range was
-// clipped. Both are absent whenever every requested line exists, and for a
-// pattern search, whose empty answer is not a past-the-end one.
+// last line or a pattern matched no line: with Note when nothing came back,
+// alone when a range was clipped. Both are absent whenever every requested line
+// exists, and for a pattern that matched. The note for a pattern says no line
+// matched, not that a line is past the end (epic 53 T1).
 //
 // Binary, Size and Note mark a binary file, whose lines are not returned, as
 // ReadFileResult does (epic 35 T2). Size is set only then.
@@ -1145,10 +1146,15 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 			// Not in total_lines alone: it is omitted when the file has 0 lines.
 			res.Note = fmt.Sprintf("%s past the end: the file has %s", requestedRange(opts.StartLine, opts.EndLine), countOf(total, "line"))
 		}
+	case opts.Pattern != "" && linesExtracted == 0:
+		// The pattern was searched for: --lines is the first case, and a range
+		// that ends inside the file always returns a line.
+		res.TotalLines = total
+		res.Note = fmt.Sprintf("no line matches \"%s\": the file has %s", opts.Pattern, countOf(total, "line"))
 	}
 
-	// Each past-the-end note above comes with no lines returned, so it and
-	// this one never meet (epic 38 T1).
+	// Each note above comes with no lines returned, so it and this one never
+	// meet (epic 38 T1).
 	if n, _ := invalidUTF8(res.Content); n > 0 {
 		res.Lossy = true
 		res.Replaced = n

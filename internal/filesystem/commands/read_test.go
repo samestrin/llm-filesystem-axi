@@ -432,8 +432,10 @@ func TestExtractLinesPastTheEnd(t *testing.T) {
 		{"range fully inside", []string{"--start", "1", "--end", "3"}, "1: a\n2: b\n3: c\n", false, false},
 		// The last line exactly: not clipped.
 		{"range ending on the last line", []string{"--start", "3", "--end", "3"}, "3: c\n", false, false},
-		// A pattern that matches nothing is an empty answer, not a past-the-end one.
-		{"empty pattern match", []string{"--pattern", "zzz"}, "", false, false},
+		// --lines and a range win over --pattern, so the pattern was never
+		// searched for and must not be reported as unmatched (epic 53 T1).
+		{"lines over a pattern", []string{"--lines", "2", "--pattern", "zzz"}, "2: b\n", false, false},
+		{"range over a pattern", []string{"--start", "1", "--end", "2", "--pattern", "zzz"}, "1: a\n2: b\n", false, false},
 	}
 
 	for _, tc := range cases {
@@ -473,6 +475,166 @@ func TestExtractLinesPastTheEnd(t *testing.T) {
 				default:
 					t.Errorf("unexpected field %q in %v", k, got)
 				}
+			}
+		})
+	}
+}
+
+// Epic 53 T1: extract-lines --pattern with no hit printed `content: ""` and
+// `lines: 0` with nothing else, the same as a read that was skipped, so a caller
+// could not tell "no line matches" from "nothing happened". It now says which
+// pattern missed and how long the file is, in every format, and points at
+// search-code. It still exits 0: the read succeeded and the answer is empty.
+// total_lines is omitempty, so on an empty file the note alone carries the
+// count. The directory has a space so an unquoted step would not run as printed.
+func TestExtractLinesPatternNoMatchSaysSo(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my logs")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name      string
+		body      string
+		wantTotal int
+		wantNote  string
+	}{
+		{"three lines", "a\nb\nc\n", 3, `no line matches "z z": the file has 3 lines`},
+		{"one line", "only\n", 1, `no line matches "z z": the file has 1 line`},
+		{"empty file", "", 0, `no line matches "z z": the file has 0 lines`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, "f.txt")
+			mustWrite(t, path, tc.body)
+			args := []string{"extract-lines", "--path", path, "--pattern", "z z", "--context", "1"}
+			step := "llm-filesystem search-code --path '" + dir + "' --pattern 'z z' --ignore-case"
+			run := func(format string) string {
+				stdout, _, code := runCLI(t, append([]string{"--format", format}, args...)...)
+				if code != int(goaxi.ExitOK) && code != -1 {
+					t.Errorf("%s exit = %d, want ExitOK: the read succeeded", format, code)
+				}
+				return stdout
+			}
+
+			var got struct {
+				Content    *string  `json:"content"`
+				Lines      int      `json:"lines"`
+				TotalLines int      `json:"total_lines"`
+				Note       string   `json:"note"`
+				NextSteps  []string `json:"next_steps"`
+			}
+			jout := run("json")
+			if err := json.Unmarshal([]byte(jout), &got); err != nil {
+				t.Fatalf("not one JSON document: %v\n%s", err, jout)
+			}
+			if got.Content == nil || *got.Content != "" || got.Lines != 0 {
+				t.Errorf("json content and lines are not empty and 0:\n%s", jout)
+			}
+			if got.Note != tc.wantNote || got.TotalLines != tc.wantTotal {
+				t.Errorf("json note = %q total_lines = %d, want %q and %d", got.Note, got.TotalLines, tc.wantNote, tc.wantTotal)
+			}
+			if len(got.NextSteps) != 1 || !strings.HasSuffix(got.NextSteps[0], ": "+step) {
+				t.Errorf("json next_steps = %q, want one ending %q", got.NextSteps, step)
+			}
+
+			tout := run("toon")
+			if want := "\nnote: " + strconv.Quote(tc.wantNote) + "\n"; !strings.Contains(tout, want) {
+				t.Errorf("toon lacks %q:\n%s", want, tout)
+			}
+			if want := "\ntotal_lines: " + strconv.Itoa(tc.wantTotal) + "\n"; strings.Contains(tout, want) != (tc.wantTotal > 0) {
+				t.Errorf("toon total_lines is wrong, want %d (absent at 0):\n%s", tc.wantTotal, tout)
+			}
+			if !hasTOONField(tout, "help") || !strings.Contains(tout, step) {
+				t.Errorf("toon has no help step %q:\n%s", step, tout)
+			}
+
+			xout := run("text")
+			if !strings.HasPrefix(xout, tc.wantNote+"\n") || !strings.Contains(xout, step+"\n") {
+				t.Errorf("text = %q, want the note %q and the step %q", xout, tc.wantNote, step)
+			}
+		})
+	}
+}
+
+// Epic 53 T1: --format text printed only the content, so every result that was
+// empty for a reason — --lines 99, a range past the end — came out as one blank
+// line with its note dropped. The search-code step belongs to a pattern that was
+// searched for and missed: a past-the-end request, a pattern --lines overrode
+// and a binary file, whose lines were never searched, must not offer it.
+func TestExtractLinesTextPrintsTheNoteOfAnEmptyResult(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.txt")
+	mustWrite(t, path, "a\nb\nc\n")
+	bin := filepath.Join(t.TempDir(), "f.bin")
+	mustWrite(t, bin, "a\x00b\n")
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"lines past the end", []string{"--path", path, "--lines", "99"}, "line 99 is past the end: the file has 3 lines\n"},
+		{"range past the end", []string{"--path", path, "--start", "50", "--end", "60"}, "lines 50-60 are past the end: the file has 3 lines\n"},
+		{"lines past the end over a pattern", []string{"--path", path, "--lines", "99", "--pattern", "zzz"}, "line 99 is past the end: the file has 3 lines\n"},
+		{"range past the end over a pattern", []string{"--path", path, "--start", "8", "--end", "9", "--pattern", "zzz"}, "lines 8-9 are past the end: the file has 3 lines\n"},
+		{"pattern in a binary file", []string{"--path", bin, "--pattern", "zzz"}, "binary file: content not returned. Inspect it with a hex dump: xxd " + bin + " | head\n"},
+		// Lines that came back print as they always did, with nothing added.
+		{"clipped range", []string{"--path", path, "--start", "3", "--end", "9"}, "3: c\n\n"},
+		{"matching pattern with context", []string{"--path", path, "--pattern", "a", "--context", "1"}, "1: a\n2: b\n-- match at line 1 --\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, _, code := runCLI(t, append([]string{"--format", "text", "extract-lines"}, tc.args...)...)
+			if code != int(goaxi.ExitOK) && code != -1 {
+				t.Errorf("exit = %d, want ExitOK", code)
+			}
+			if stdout != tc.want {
+				t.Errorf("text = %q, want %q", stdout, tc.want)
+			}
+		})
+	}
+}
+
+// Epic 53 T1: with no pattern there is nothing to search for. Without the
+// pattern check in extractLinesCmd's steps, a request that selected nothing was
+// offered a ready-to-run search-code for the empty string.
+func TestExtractLinesWithoutAPatternOffersNoSearch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.txt")
+	mustWrite(t, path, "a\nb\nc\n")
+
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"no selector", nil},
+		{"end alone", []string{"--end", "2"}},
+		{"empty pattern", []string{"--pattern", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(format string) string {
+				stdout, _, code := runCLI(t, append([]string{"--format", format, "extract-lines", "--path", path}, tc.args...)...)
+				if code != int(goaxi.ExitOK) && code != -1 {
+					t.Errorf("%s exit = %d, want ExitOK", format, code)
+				}
+				return stdout
+			}
+
+			var got map[string]any
+			jout := run("json")
+			if err := json.Unmarshal([]byte(jout), &got); err != nil {
+				t.Fatalf("not one JSON document: %v\n%s", err, jout)
+			}
+			// The steps are only reached when nothing came back.
+			if got["lines"] != float64(0) {
+				t.Fatalf("json lines = %v, want 0:\n%s", got["lines"], jout)
+			}
+			if steps, ok := got["next_steps"]; ok {
+				t.Errorf("json next_steps = %v, want none", steps)
+			}
+			if tout := run("toon"); !hasTOONField(tout, "lines") || hasTOONField(tout, "help") {
+				t.Errorf("toon lacks lines or has a help step:\n%s", tout)
+			}
+			if xout := run("text"); strings.Contains(xout, "Next steps:") || strings.Contains(xout, "search-code") {
+				t.Errorf("text = %q, want no next step", xout)
 			}
 		})
 	}
