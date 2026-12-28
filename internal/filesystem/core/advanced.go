@@ -1034,6 +1034,9 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 	if err := checkTreeDest(normalizedSrc, normalizedDst, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
+	if err := checkTreeDestRegular(normalizedSrc, normalizedDst); err != nil {
+		return nil, err
+	}
 	if err := CheckNotIntoItself(normalizedSrc, normalizedDst); err != nil {
 		return nil, err
 	}
