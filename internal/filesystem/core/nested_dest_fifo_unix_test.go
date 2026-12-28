@@ -124,26 +124,31 @@ func TestCopyDirTrackedRefusesADestinationFIFO(t *testing.T) {
 	assertFIFOKept(t, fifo)
 }
 
-// sync-directories refuses only the entry over the FIFO, as a per-entry
-// failure naming the path, and copies the others. --confirm is set because a
-// FIFO at the destination counts as a replacement.
+// Epic 51 T2: sync-directories preflights the whole destination tree, as a
+// directory copy does. The dry run and the real run both refuse before copying
+// a.txt, and the FIFO is preserved. --confirm must not bypass the refusal.
 func TestSyncDirectoriesRefusesANestedDestinationFIFO(t *testing.T) {
-	src, dst, fifo := nestedFIFOTrees(t)
-
-	res := syncWithin(t, SyncDirectoriesOptions{Source: src, Destination: dst, Confirm: true})
-	if res.Success || res.Failed != 1 {
-		t.Errorf("success = %v, failed = %d; want the FIFO entry counted as failed", res.Success, res.Failed)
-	}
-	if len(res.Failures) != 1 || !strings.Contains(res.Failures[0], "not a regular file: "+fifo) {
-		t.Errorf("failures = %q, want one naming %s", res.Failures, fifo)
-	}
-	assertFIFOKept(t, fifo)
-	for _, f := range []string{"a.txt", "z.txt"} {
-		if got, err := os.ReadFile(filepath.Join(dst, f)); err != nil || string(got) != "new" {
-			t.Errorf("%s = %q (err %v), want it copied", f, got, err)
+	for _, dryRun := range []bool{false, true} {
+		name := "real run"
+		if dryRun {
+			name = "dry run"
 		}
-	}
-	if res.FilesCopied != 2 {
-		t.Errorf("files_copied = %d, want 2", res.FilesCopied)
+		t.Run(name, func(t *testing.T) {
+			src, dst, fifo := nestedFIFOTrees(t)
+
+			res, err := SyncDirectories(SyncDirectoriesOptions{
+				Source: src, Destination: dst, DryRun: dryRun, Confirm: true,
+			})
+			assertRefusalNames(t, err, fifo)
+			if res != nil {
+				t.Errorf("result = %+v, want none for a whole-run preflight refusal", res)
+			}
+			assertFIFOKept(t, fifo)
+			for _, f := range []string{"a.txt", "z.txt"} {
+				if _, err := os.Lstat(filepath.Join(dst, f)); !os.IsNotExist(err) {
+					t.Errorf("%s was written by a refused sync (lstat err = %v)", f, err)
+				}
+			}
+		})
 	}
 }
