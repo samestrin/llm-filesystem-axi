@@ -175,6 +175,104 @@ func TestHasTOONFieldIgnoresAFieldNameInsideAPath(t *testing.T) {
 	}
 }
 
+// find-large-files printed the limit as its total and gave no sign that matches
+// had been cut. Every output format must report the true total and kept count;
+// the help line must name --limit, the flag that actually raises this cap.
+func TestFindLargeFilesCappedShowsExactTotalMarkerAndHint(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("xxxx"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"find-large-files", "--path", dir, "--min-size", "0", "--limit", "2"}
+
+	out, _, code := runCLI(t, args...)
+	if code > 0 {
+		t.Fatalf("exit = %d\n%s", code, out)
+	}
+	for _, want := range []string{"total: 4", "shown: 2", "truncated: true"} {
+		if !hasTOONLine(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if !helpNames(out, "--limit") {
+		t.Errorf("no help line names --limit:\n%s", tail(out, 6))
+	}
+
+	js, _, _ := runCLI(t, append(args, "--format", "json")...)
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(js), &payload); err != nil {
+		t.Fatalf("json: %v\n%s", err, js)
+	}
+	if payload["total"] != float64(4) || payload["shown"] != float64(2) || payload["truncated"] != true {
+		t.Errorf("json total=%v shown=%v truncated=%v; want 4, 2, true", payload["total"], payload["shown"], payload["truncated"])
+	}
+	files, ok := payload["files"].([]any)
+	if !ok || len(files) != 2 {
+		t.Errorf("json listed %d files, want the limit of 2", len(files))
+	}
+	if !strings.Contains(fmt.Sprint(payload["next_steps"]), "--limit") {
+		t.Errorf("json next_steps do not name --limit: %v", payload["next_steps"])
+	}
+
+	text, _, _ := runCLI(t, append(args, "--format", "text")...)
+	if !strings.Contains(firstLines(text, 1), "Found 4 files") || !strings.Contains(firstLines(text, 1), " (showing 2)") {
+		t.Errorf("text header does not give 2 of 4: %q", firstLines(text, 1))
+	}
+	if !strings.Contains(text, "--limit") {
+		t.Errorf("text output does not name --limit:\n%s", tail(text, 6))
+	}
+}
+
+// A run under --limit must stay byte-compatible in its header and keep the new
+// optional fields absent, rather than advertising a cut that never happened.
+func TestFindLargeFilesUnderLimitOutputUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("xxxx"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"find-large-files", "--path", dir, "--min-size", "0", "--limit", "10"}
+
+	toon, _, _ := runCLI(t, args...)
+	if !hasTOONLine(toon, "total: 4") {
+		t.Errorf("uncut TOON total changed:\n%s", toon)
+	}
+	for _, field := range []string{"truncated", "shown"} {
+		if hasTOONField(toon, field) {
+			t.Errorf("uncut TOON gained %s:\n%s", field, toon)
+		}
+	}
+	if helpNames(toon, "--limit") {
+		t.Errorf("uncut TOON gained a cap hint:\n%s", toon)
+	}
+
+	js, _, _ := runCLI(t, append(args, "--format", "json")...)
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(js), &payload); err != nil {
+		t.Fatalf("json: %v\n%s", err, js)
+	}
+	if payload["total"] != float64(4) {
+		t.Errorf("uncut JSON total = %v, want 4", payload["total"])
+	}
+	for _, field := range []string{"truncated", "shown"} {
+		if _, present := payload[field]; present {
+			t.Errorf("uncut JSON gained %s: %v", field, payload[field])
+		}
+	}
+
+	text, _, _ := runCLI(t, append(args, "--format", "text")...)
+	wantHeader := "Found 4 files >= 0 bytes in " + dir
+	if firstLines(text, 1) != wantHeader {
+		t.Errorf("uncut text header = %q, want %q", firstLines(text, 1), wantHeader)
+	}
+	if strings.Contains(text, "showing") || strings.Contains(text, "--limit") {
+		t.Errorf("uncut text gained a cap marker or hint:\n%s", text)
+	}
+}
+
 func assertDestinationEmpty(t *testing.T, dst string) {
 	t.Helper()
 
