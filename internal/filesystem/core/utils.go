@@ -1,7 +1,9 @@
 package core
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -345,10 +347,16 @@ func checkTreeLinks(root string, allowedDirs []string) error {
 	}
 	real, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil // the operation itself reports the unreadable root
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // the operation itself reports the missing root
+		}
+		return err
 	}
 	return filepath.Walk(real, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
 			return nil
 		}
 		if ValidatePath(p, allowedDirs) != nil {
@@ -366,10 +374,16 @@ func checkTreeLinks(root string, allowedDirs []string) error {
 func checkTreeRegular(root string) error {
 	real, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil // the operation itself reports the unreadable root
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // the operation itself reports the missing root
+		}
+		return err
 	}
 	return filepath.Walk(real, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || info.Mode().IsRegular() {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() || info.Mode().IsRegular() {
 			return nil
 		}
 		name := p
@@ -405,11 +419,14 @@ func checkTreeDest(src, dst string, allowedDirs []string) error {
 	// (second review of PR #87). Walk where the source really is.
 	real, err := filepath.EvalSymlinks(src)
 	if err != nil {
-		return nil // the operation itself reports the unreadable source
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // the operation itself reports the missing source
+		}
+		return err
 	}
 	return filepath.Walk(real, func(p string, info os.FileInfo, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		rel, err := filepath.Rel(real, p)
 		if err != nil {
