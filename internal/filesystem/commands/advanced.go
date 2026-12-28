@@ -98,6 +98,10 @@ func findLargeFilesCmd() *cobra.Command {
 					// What was not read leads, ahead of every other step: with
 					// nothing found it is the likeliest reason why.
 					steps := skippedHint(result.Skipped)
+					if result.Truncated {
+						steps = append(steps, fmt.Sprintf("Showing %d of %d: raise --limit (e.g. --limit %d) to list them all",
+							result.Shown, result.Total, result.Total))
+					}
 					if result.Total > 0 {
 						return steps
 					}
@@ -108,8 +112,8 @@ func findLargeFilesCmd() *cobra.Command {
 				},
 				func() string {
 					var sb strings.Builder
-					sb.WriteString(fmt.Sprintf("Found %d files >= %d bytes in %s%s\n\n",
-						result.Total, result.MinSize, result.Path, skippedNote(result.Skipped)+symlinksNote(result.Symlinks)))
+					sb.WriteString(fmt.Sprintf("Found %d files >= %d bytes in %s%s%s\n\n",
+						result.Total, result.MinSize, result.Path, showing(result.Truncated, result.Shown), skippedNote(result.Skipped)+symlinksNote(result.Symlinks)))
 					for _, f := range result.Files {
 						sb.WriteString(fmt.Sprintf("%s  %d bytes  %s\n", f.Path, f.Size, f.ModTime))
 					}
