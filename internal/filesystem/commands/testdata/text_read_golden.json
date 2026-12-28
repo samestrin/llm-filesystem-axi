@@ -526,7 +526,7 @@
    "--end",
    "2"
   ],
-  "stdout": "\n",
+  "stdout": "lines 1-2 are past the end: the file has 0 lines\n",
   "exit": 0
  },
  {
@@ -581,7 +581,7 @@
    "--lines",
    "1"
   ],
-  "stdout": "\n",
+  "stdout": "line 1 is past the end: the file has 0 lines\n",
   "exit": 0
  },
  {
@@ -608,7 +608,7 @@
    "--pattern",
    "e"
   ],
-  "stdout": "content: \"\"\nlines: 0\npath: {DIR}/empty.txt\n",
+  "stdout": "content: \"\"\nlines: 0\nnote: \"no line matches \\\"e\\\": the file has 0 lines\"\npath: {DIR}/empty.txt\nhelp[1]: \"Search the file's directory, ignoring case: llm-filesystem search-code --path {DIR} --pattern e --ignore-case\"\n",
   "exit": 0
  },
  {
@@ -621,7 +621,7 @@
    "--pattern",
    "e"
   ],
-  "stdout": "{\n  \"content\": \"\",\n  \"lines\": 0,\n  \"path\": \"{DIR}/empty.txt\"\n}\n",
+  "stdout": "{\n  \"content\": \"\",\n  \"lines\": 0,\n  \"next_steps\": [\n    \"Search the file's directory, ignoring case: llm-filesystem search-code --path {DIR} --pattern e --ignore-case\"\n  ],\n  \"note\": \"no line matches \\\"e\\\": the file has 0 lines\",\n  \"path\": \"{DIR}/empty.txt\"\n}\n",
   "exit": 0
  },
  {
@@ -634,7 +634,7 @@
    "--pattern",
    "e"
   ],
-  "stdout": "\n",
+  "stdout": "no line matches \"e\": the file has 0 lines\n\nNext steps:\n  - Search the file's directory, ignoring case: llm-filesystem search-code --path {DIR} --pattern e --ignore-case\n",
   "exit": 0
  },
  {
@@ -648,7 +648,7 @@
    "--pattern",
    "e"
   ],
-  "stdout": "{\n  \"path\": \"{DIR}/empty.txt\",\n  \"content\": \"\",\n  \"lines\": 0\n}\n",
+  "stdout": "{\n  \"path\": \"{DIR}/empty.txt\",\n  \"content\": \"\",\n  \"lines\": 0,\n  \"note\": \"no line matches \\\"e\\\": the file has 0 lines\"\n}\n",
   "exit": 0
  },
  {
