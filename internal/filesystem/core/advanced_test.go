@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -165,6 +166,71 @@ func TestSizeWalksOnAReadableTreeSkipNothing(t *testing.T) {
 	}
 	if lf.Skipped != nil {
 		t.Errorf("find-large-files skipped = %+v on a readable tree, want nil", lf.Skipped)
+	}
+}
+
+// FindLargeFiles collected every match and then overwrote Total with the kept
+// count, so a capped answer looked complete. Total must count every match, and
+// a cut list must carry both the shown count and the truncation marker.
+func TestFindLargeFilesLimitReportsTrueTotalAndShown(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("xxxx"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := FindLargeFiles(FindLargeFilesOptions{Path: root, MinSize: 0, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 4 || len(result.Files) != 2 {
+		t.Errorf("total = %d and listed = %d, want 4 matches and the 2 kept by the limit", result.Total, len(result.Files))
+	}
+
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields["truncated"] != true || fields["shown"] != float64(2) {
+		t.Errorf("truncated = %v and shown = %v, want true and 2: %s", fields["truncated"], fields["shown"], encoded)
+	}
+}
+
+// An uncut result keeps its original shape and total: the optional cap fields
+// must not appear merely because the caller supplied a limit larger than the
+// match count.
+func TestFindLargeFilesUnderLimitHasNoTruncationFields(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("xxxx"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := FindLargeFiles(FindLargeFilesOptions{Path: root, MinSize: 0, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 4 || len(result.Files) != 4 {
+		t.Errorf("total = %d and listed = %d, want the original 4 and 4", result.Total, len(result.Files))
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"truncated", "shown"} {
+		if _, present := fields[field]; present {
+			t.Errorf("uncut result gained %s: %s", field, encoded)
+		}
 	}
 }
 
