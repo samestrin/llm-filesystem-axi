@@ -593,3 +593,49 @@ func TestExtractLinesTextPrintsTheNoteOfAnEmptyResult(t *testing.T) {
 		})
 	}
 }
+
+// Epic 53 T1: with no pattern there is nothing to search for. Without the
+// pattern check in extractLinesCmd's steps, a request that selected nothing was
+// offered a ready-to-run search-code for the empty string.
+func TestExtractLinesWithoutAPatternOffersNoSearch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.txt")
+	mustWrite(t, path, "a\nb\nc\n")
+
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"no selector", nil},
+		{"end alone", []string{"--end", "2"}},
+		{"empty pattern", []string{"--pattern", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(format string) string {
+				stdout, _, code := runCLI(t, append([]string{"--format", format, "extract-lines", "--path", path}, tc.args...)...)
+				if code != int(goaxi.ExitOK) && code != -1 {
+					t.Errorf("%s exit = %d, want ExitOK", format, code)
+				}
+				return stdout
+			}
+
+			var got map[string]any
+			jout := run("json")
+			if err := json.Unmarshal([]byte(jout), &got); err != nil {
+				t.Fatalf("not one JSON document: %v\n%s", err, jout)
+			}
+			// The steps are only reached when nothing came back.
+			if got["lines"] != float64(0) {
+				t.Fatalf("json lines = %v, want 0:\n%s", got["lines"], jout)
+			}
+			if steps, ok := got["next_steps"]; ok {
+				t.Errorf("json next_steps = %v, want none", steps)
+			}
+			if tout := run("toon"); !hasTOONField(tout, "lines") || hasTOONField(tout, "help") {
+				t.Errorf("toon lacks lines or has a help step:\n%s", tout)
+			}
+			if xout := run("text"); strings.Contains(xout, "Next steps:") || strings.Contains(xout, "search-code") {
+				t.Errorf("text = %q, want no next step", xout)
+			}
+		})
+	}
+}
