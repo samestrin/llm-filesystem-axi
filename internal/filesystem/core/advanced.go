@@ -992,6 +992,31 @@ type SyncResult struct {
 	Skipped *SkipReport `json:"skipped,omitempty"`
 }
 
+// checkSyncTreeDestRegular checks only destination paths the sync would write.
+// Non-regular source entries remain policy skips, but an error walking any part
+// of the source still refuses the whole run before planning or writing.
+func checkSyncTreeDestRegular(src, dst string) error {
+	real, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		return err
+	}
+	return filepath.Walk(real, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			if skip, reason := skipNonRegular(p, info); skip && reason != "" {
+				return nil
+			}
+		}
+		rel, err := filepath.Rel(real, p)
+		if err != nil {
+			return nil
+		}
+		return refuseNonRegularDest(filepath.Join(dst, rel))
+	})
+}
+
 // SyncDirectories synchronizes two directories
 func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 	if opts.Source == "" {
@@ -1034,7 +1059,7 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 	if err := checkTreeDest(normalizedSrc, normalizedDst, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
-	if err := checkTreeDestRegular(normalizedSrc, normalizedDst); err != nil {
+	if err := checkSyncTreeDestRegular(normalizedSrc, normalizedDst); err != nil {
 		return nil, err
 	}
 	if err := CheckNotIntoItself(normalizedSrc, normalizedDst); err != nil {
