@@ -131,12 +131,20 @@ func getDirectoryTreeCmd() *cobra.Command {
 				return
 			}
 			OutputResultAXI(result,
-				map[string][]string{"children": {"name", "is_dir", "type", "size"}},
+				map[string][]string{"children": {"name", "is_dir", "type", "size", "truncated"}},
 				func() []string {
 					// This step describes the output rather than acting on a
 					// result, so it stays valid for an empty tree. What the
 					// walk could not read leads, as it does for the searches.
-					return append(skippedHint(result.Skipped), "Add --full for all fields (path, mode, timestamps, ...).")
+					steps := skippedHint(result.Skipped)
+					if result.DepthLimited > 0 {
+						depth := maxDepth
+						if depth == 0 {
+							depth = 5
+						}
+						steps = append(steps, fmt.Sprintf("%d directories at --depth %d were not expanded: raise --depth", result.DepthLimited, depth))
+					}
+					return append(steps, "Add --full for all fields (path, mode, timestamps, ...).")
 				},
 				func() string {
 					var sb strings.Builder

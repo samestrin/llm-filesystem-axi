@@ -124,7 +124,10 @@ func TestBinaryFileReadSaysBinary(t *testing.T) {
 // before binary detection existed, in every format and window, for UTF-8, an
 // empty file, and text files named .dat and .db (extensions the searches treat
 // as binary, which the reads must not). The goldens were captured from the
-// built binary at 5827b92, before this change.
+// built binary at 5827b92, before this change. Epic 53 T1 rewrote six of them on
+// purpose, all extract-lines on the empty file: the pattern that matches nothing
+// (four formats) now says so, and text prints the note of the two past-the-end
+// requests. Every extract that returns a line is still its original capture.
 func TestTextFileReadOutputIsUnchanged(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "text_read_golden.json"))
 	if err != nil {

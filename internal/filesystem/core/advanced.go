@@ -115,7 +115,11 @@ type FindLargeFilesResult struct {
 	Path    string          `json:"path"`
 	MinSize int64           `json:"min_size"`
 	Files   []LargeFileInfo `json:"files"`
-	Total   int             `json:"total"`
+	// Total counts every match. Shown and Truncated are set only when Limit cut
+	// the list, so an uncut result keeps its original shape.
+	Total     int  `json:"total"`
+	Shown     int  `json:"shown,omitempty"`
+	Truncated bool `json:"truncated,omitempty"`
 	// Skipped and Symlinks are as in DiskUsageResult.
 	Skipped  *SkipReport `json:"skipped,omitempty"`
 	Symlinks int         `json:"symlinks,omitempty"`
@@ -189,18 +193,23 @@ func FindLargeFiles(opts FindLargeFilesOptions) (*FindLargeFilesResult, error) {
 		return files[i].Size > files[j].Size
 	})
 
-	// Apply limit
-	if limit > 0 && len(files) > limit {
+	total := len(files)
+	truncated := limit > 0 && total > limit
+	shown := 0
+	if truncated {
 		files = files[:limit]
+		shown = len(files)
 	}
 
 	return &FindLargeFilesResult{
-		Path:     normalizedPath,
-		MinSize:  opts.MinSize,
-		Files:    files,
-		Total:    len(files),
-		Skipped:  skipped.report(),
-		Symlinks: symlinks,
+		Path:      normalizedPath,
+		MinSize:   opts.MinSize,
+		Files:     files,
+		Total:     total,
+		Shown:     shown,
+		Truncated: truncated,
+		Skipped:   skipped.report(),
+		Symlinks:  symlinks,
 	}, nil
 }
 
@@ -1128,6 +1137,31 @@ type SyncResult struct {
 	Skipped *SkipReport `json:"skipped,omitempty"`
 }
 
+// checkSyncTreeDestRegular checks only destination paths the sync would write.
+// Non-regular source entries remain policy skips, but an error walking any part
+// of the source still refuses the whole run before planning or writing.
+func checkSyncTreeDestRegular(src, dst string) error {
+	real, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		return err
+	}
+	return filepath.Walk(real, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			if skip, reason := skipNonRegular(p, info); skip && reason != "" {
+				return nil
+			}
+		}
+		rel, err := filepath.Rel(real, p)
+		if err != nil {
+			return nil
+		}
+		return refuseNonRegularDest(filepath.Join(dst, rel))
+	})
+}
+
 // SyncDirectories synchronizes two directories
 func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 	if opts.Source == "" {
@@ -1168,6 +1202,9 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 		return nil, err
 	}
 	if err := checkTreeDest(normalizedSrc, normalizedDst, opts.AllowedDirs); err != nil {
+		return nil, err
+	}
+	if err := checkSyncTreeDestRegular(normalizedSrc, normalizedDst); err != nil {
 		return nil, err
 	}
 	if err := CheckNotIntoItself(normalizedSrc, normalizedDst); err != nil {
