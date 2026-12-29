@@ -292,18 +292,23 @@ func TestGetDirectoryTreeCleanTreeHasNoSkipped(t *testing.T) {
 	}
 }
 
-// A directory at --depth is deliberately not read, so it is not something the
-// walk failed to read. Counting it would flag every depth-limited tree.
-func TestGetDirectoryTreeDepthLimitIsNotSkipped(t *testing.T) {
+// A boundary directory must be probed to distinguish a depth cut from an empty
+// directory. If that read fails, the tree is partial: name it under skipped,
+// but do not claim that a depth limit cut a directory whose contents are unknown.
+func TestGetDirectoryTreeUnreadableDepthLimitIsSkipped(t *testing.T) {
 	root := t.TempDir()
-	lockedDir(t, root, "locked")
+	locked := lockedDir(t, root, "locked")
 
 	res, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root, MaxDepth: 1})
 	if err != nil {
 		t.Fatalf("GetDirectoryTree: %v", err)
 	}
-	if res.Skipped != nil {
-		t.Errorf("skipped = %+v, want nil: the locked directory sits at the depth limit", res.Skipped)
+	if res.Skipped == nil || res.Skipped.Count != 1 || len(res.Skipped.Paths) != 1 ||
+		!strings.HasPrefix(res.Skipped.Paths[0], locked+": ") {
+		t.Errorf("skipped = %+v, want the unreadable boundary directory", res.Skipped)
+	}
+	if res.DepthLimited != 0 || len(res.Tree.Children) != 1 || res.Tree.Children[0].Truncated {
+		t.Errorf("unreadable boundary counted as depth-limited: result=%+v", res)
 	}
 }
 

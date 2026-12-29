@@ -250,9 +250,10 @@ type TreeNode struct {
 	IsDir bool   `json:"is_dir"`
 	// Type is "symlink" for a link, which the tree shows as a leaf and does
 	// not follow. It is empty for a file or directory.
-	Type     string      `json:"type,omitempty"`
-	Size     int64       `json:"size,omitempty"`
-	Children []*TreeNode `json:"children,omitempty"`
+	Type      string      `json:"type,omitempty"`
+	Size      int64       `json:"size,omitempty"`
+	Truncated bool        `json:"truncated,omitempty"`
+	Children  []*TreeNode `json:"children,omitempty"`
 }
 
 // GetDirectoryTreeOptions contains input parameters for GetDirectoryTree
@@ -267,14 +268,15 @@ type GetDirectoryTreeOptions struct {
 
 // GetDirectoryTreeResult represents the result of a directory tree operation
 type GetDirectoryTreeResult struct {
-	BasePath   string    `json:"base_path"`
-	Tree       *TreeNode `json:"tree"`
-	TotalDirs  int       `json:"total_dirs"`
-	TotalFiles int       `json:"total_files"`
-	TotalSize  int64     `json:"total_size"`
+	BasePath     string    `json:"base_path"`
+	Tree         *TreeNode `json:"tree"`
+	TotalDirs    int       `json:"total_dirs"`
+	TotalFiles   int       `json:"total_files"`
+	TotalSize    int64     `json:"total_size"`
+	DepthLimited int       `json:"depth_limited,omitempty"`
 	// Skipped lists what the walk could not read below the root. It is nil
-	// when nothing was skipped, so a clean tree carries no marker. A directory
-	// at the depth limit is not read by design and is not a skip.
+	// when nothing was skipped, so a clean tree carries no marker. An unreadable
+	// directory at the depth limit is skipped and is not counted as depth-limited.
 	Skipped *SkipReport `json:"skipped,omitempty"`
 }
 
@@ -304,11 +306,11 @@ func GetDirectoryTree(opts GetDirectoryTreeOptions) (*GetDirectoryTreeResult, er
 		maxDepth = 5
 	}
 
-	var totalDirs, totalFiles int
+	var totalDirs, totalFiles, depthLimited int
 	var totalSize int64
 	var skipped SkipReport
 
-	root, err := buildTree(normalizedPath, 0, maxDepth, opts.ShowHidden, opts.IncludeFiles, opts.Pattern, &totalDirs, &totalFiles, &totalSize, &skipped)
+	root, err := buildTree(normalizedPath, 0, maxDepth, opts.ShowHidden, opts.IncludeFiles, opts.Pattern, &totalDirs, &totalFiles, &totalSize, &depthLimited, &skipped)
 	if err != nil {
 		return nil, err
 	}
@@ -319,12 +321,13 @@ func GetDirectoryTree(opts GetDirectoryTreeOptions) (*GetDirectoryTreeResult, er
 	root.Path = "."
 
 	return &GetDirectoryTreeResult{
-		BasePath:   normalizedPath,
-		Tree:       root,
-		TotalDirs:  totalDirs,
-		TotalFiles: totalFiles,
-		TotalSize:  totalSize,
-		Skipped:    skipped.report(),
+		BasePath:     normalizedPath,
+		Tree:         root,
+		TotalDirs:    totalDirs,
+		TotalFiles:   totalFiles,
+		TotalSize:    totalSize,
+		DepthLimited: depthLimited,
+		Skipped:      skipped.report(),
 	}, nil
 }
 
@@ -336,11 +339,57 @@ func stripBasePath(node *TreeNode, basePath string) {
 	}
 }
 
-// treeReadDir is os.ReadDir for buildTree. It is a variable so a test can hand
-// buildTree an entry whose Info fails, a race a real filesystem cannot stage.
+// treeReadDir is os.ReadDir for buildTree and its depth probes. It is a variable
+// so a test can hand back an entry whose Info fails, a race a real filesystem
+// cannot stage.
 var treeReadDir = os.ReadDir
 
-func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, pattern string, totalDirs, totalFiles *int, totalSize *int64, skipped *SkipReport) (*TreeNode, error) {
+// treeEntryVisible applies the walk's filters to one entry. The boolean says
+// whether the walk would show it; an Info error is returned so both the walk and
+// a depth probe can report the entry instead of silently dropping it.
+func treeEntryVisible(path string, entry os.DirEntry, showHidden, includeFiles bool, pattern string) (bool, error) {
+	name := entry.Name()
+	if !showHidden && strings.HasPrefix(name, ".") {
+		return false, nil
+	}
+
+	// A link is shown as a leaf and never followed, so a link back to an
+	// ancestor cannot loop and nothing behind a link is counted (epic 28 T3).
+	// A directory or dangling link always shows; a file link is a file to the
+	// filters below.
+	if entry.Type()&os.ModeSymlink != 0 {
+		childPath := filepath.Join(path, name)
+		if target, err := os.Stat(childPath); err == nil && !target.IsDir() {
+			if !includeFiles {
+				return false, nil
+			}
+			if pattern != "" {
+				if matched, _ := filepath.Match(pattern, name); !matched {
+					return false, nil
+				}
+			}
+		}
+		return true, nil
+	}
+
+	entryInfo, err := entry.Info()
+	if err != nil {
+		return false, err
+	}
+	if !entryInfo.IsDir() {
+		if !includeFiles {
+			return false, nil
+		}
+		if pattern != "" {
+			if matched, _ := filepath.Match(pattern, name); !matched {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
+func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, pattern string, totalDirs, totalFiles *int, totalSize *int64, depthLimited *int, skipped *SkipReport) (*TreeNode, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to stat: %w", err)
@@ -362,6 +411,26 @@ func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, 
 	*totalDirs++
 
 	if depth >= maxDepth {
+		entries, err := treeReadDir(path)
+		if err != nil {
+			if depth == 0 {
+				return nil, fmt.Errorf("path is not readable: %w", err)
+			}
+			skipped.add(path, err)
+			return node, nil
+		}
+		for _, entry := range entries {
+			visible, err := treeEntryVisible(path, entry, showHidden, includeFiles, pattern)
+			if err != nil {
+				skipped.add(filepath.Join(path, entry.Name()), err)
+				continue
+			}
+			if visible {
+				node.Truncated = true
+				*depthLimited++
+				break
+			}
+		}
 		return node, nil
 	}
 
@@ -377,54 +446,23 @@ func buildTree(path string, depth, maxDepth int, showHidden, includeFiles bool, 
 	}
 
 	for _, entry := range entries {
-		name := entry.Name()
-
-		// Skip hidden unless requested
-		if !showHidden && strings.HasPrefix(name, ".") {
+		visible, err := treeEntryVisible(path, entry, showHidden, includeFiles, pattern)
+		if err != nil {
+			skipped.add(filepath.Join(path, entry.Name()), err)
+			continue
+		}
+		if !visible {
 			continue
 		}
 
-		// A link is shown as a leaf and never followed, so a link back to an
-		// ancestor cannot loop and nothing behind a link is counted (epic 28
-		// T3). A directory or dangling link always shows; a file link is a
-		// file to the filters below.
+		name := entry.Name()
+		childPath := filepath.Join(path, name)
 		if entry.Type()&os.ModeSymlink != 0 {
-			childPath := filepath.Join(path, name)
-			if target, err := os.Stat(childPath); err == nil && !target.IsDir() {
-				if !includeFiles {
-					continue
-				}
-				if pattern != "" {
-					if matched, _ := filepath.Match(pattern, name); !matched {
-						continue
-					}
-				}
-			}
 			node.Children = append(node.Children, &TreeNode{Name: name, Path: childPath, Type: "symlink"})
 			continue
 		}
 
-		entryInfo, err := entry.Info()
-		if err != nil {
-			skipped.add(filepath.Join(path, name), err)
-			continue
-		}
-
-		// Skip files if not requested
-		if !entryInfo.IsDir() && !includeFiles {
-			continue
-		}
-
-		// Apply pattern filter for files
-		if !entryInfo.IsDir() && pattern != "" {
-			matched, _ := filepath.Match(pattern, name)
-			if !matched {
-				continue
-			}
-		}
-
-		childPath := filepath.Join(path, name)
-		child, err := buildTree(childPath, depth+1, maxDepth, showHidden, includeFiles, pattern, totalDirs, totalFiles, totalSize, skipped)
+		child, err := buildTree(childPath, depth+1, maxDepth, showHidden, includeFiles, pattern, totalDirs, totalFiles, totalSize, depthLimited, skipped)
 		if err != nil {
 			// The entry vanished or changed between ReadDir and stat.
 			skipped.add(childPath, err)
