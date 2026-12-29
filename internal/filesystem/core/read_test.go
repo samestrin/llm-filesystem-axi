@@ -865,10 +865,11 @@ func TestReadFileLineStartPastTheEndNamesTheCount(t *testing.T) {
 	}
 }
 
-// Epic 24 T2: --context reads every line up front and extracts from that slice
-// rather than streaming, so the past-the-end check must hold on that path too.
-// total_lines is omitempty and vanishes at 0, so on an empty file the note has
-// to carry the count; a one-line file must not read "1 lines".
+// Epic 24 T2: --lines, a range and --pattern each count the file's lines their
+// own way, so the past-the-end check must hold on every one. total_lines is
+// omitempty and vanishes at 0, so on an empty file the note has to carry the
+// count; a one-line file must not read "1 lines". Until epic 55 T1 three of
+// these passed a --context that --lines and a range ignored; it is refused now.
 func TestExtractLinesPastTheEndOnEveryPath(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) string {
@@ -888,20 +889,19 @@ func TestExtractLinesPastTheEndOnEveryPath(t *testing.T) {
 		wantTotal int
 		wantNote  string
 	}{
-		{"range with context", ExtractLinesOptions{Path: three, StartLine: 5, EndLine: 6, ContextLines: 1}, 3, "lines 5-6 are past the end: the file has 3 lines"},
-		{"clipped with context", ExtractLinesOptions{Path: three, StartLine: 2, EndLine: 6, ContextLines: 1}, 3, ""},
-		{"lines with context", ExtractLinesOptions{Path: three, LineNumbers: []int{9}, ContextLines: 1}, 3, "line 9 is past the end: the file has 3 lines"},
+		{"range", ExtractLinesOptions{Path: three, StartLine: 5, EndLine: 6}, 3, "lines 5-6 are past the end: the file has 3 lines"},
+		{"clipped", ExtractLinesOptions{Path: three, StartLine: 2, EndLine: 6}, 3, ""},
+		{"lines", ExtractLinesOptions{Path: three, LineNumbers: []int{9}}, 3, "line 9 is past the end: the file has 3 lines"},
 		{"single-line range", ExtractLinesOptions{Path: three, StartLine: 4, EndLine: 4}, 3, "line 4 is past the end: the file has 3 lines"},
 		{"empty file", ExtractLinesOptions{Path: empty, StartLine: 1, EndLine: 2}, 0, "lines 1-2 are past the end: the file has 0 lines"},
 		{"one-line file", ExtractLinesOptions{Path: one, LineNumbers: []int{2, 5}}, 1, "lines 2, 5 are past the end: the file has 1 line"},
-		// Epic 53 T1: a pattern that matched nothing says so. --lines and a
-		// range win over --pattern, so there the pattern is not what missed.
+		// Epic 53 T1: a pattern that matched nothing says so.
 		{"pattern no match", ExtractLinesOptions{Path: three, Pattern: "zzz"}, 3, `no line matches "zzz": the file has 3 lines`},
-		{"pattern no match, end alone", ExtractLinesOptions{Path: three, EndLine: 2, Pattern: "zzz"}, 3, `no line matches "zzz": the file has 3 lines`},
+		{"pattern no match with context", ExtractLinesOptions{Path: three, Pattern: "zzz", ContextLines: 1}, 3, `no line matches "zzz": the file has 3 lines`},
 		{"pattern no match, one-line file", ExtractLinesOptions{Path: one, Pattern: "zzz"}, 1, `no line matches "zzz": the file has 1 line`},
 		{"pattern no match, empty file", ExtractLinesOptions{Path: empty, Pattern: "zzz"}, 0, `no line matches "zzz": the file has 0 lines`},
 		{"pattern match", ExtractLinesOptions{Path: three, Pattern: "b"}, 0, ""},
-		{"lines over a pattern", ExtractLinesOptions{Path: three, LineNumbers: []int{0}, Pattern: "zzz"}, 0, ""},
+		{"line 0", ExtractLinesOptions{Path: three, LineNumbers: []int{0}}, 0, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -922,7 +922,7 @@ func TestExtractLinesPastTheEndOnEveryPath(t *testing.T) {
 // the file has 0 lines` on a 3-line file — and a range silently lost every line
 // after the long one, all with exit 0. A scan that did not finish must fail,
 // as readFileByLines already does, on every path: the --lines and range scans,
-// and the read-everything pass --context and --pattern use.
+// and the read-everything pass --pattern uses.
 func TestExtractLinesFailsOnAnUnscannableLine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "long.txt")
 	body := "a\n" + strings.Repeat("x", 70*1024) + "\nc\n"
@@ -931,10 +931,10 @@ func TestExtractLinesFailsOnAnUnscannableLine(t *testing.T) {
 	}
 
 	for name, opts := range map[string]ExtractLinesOptions{
-		"lines":              {Path: path, LineNumbers: []int{3}},
-		"range":              {Path: path, StartLine: 1, EndLine: 5},
-		"range with context": {Path: path, StartLine: 1, EndLine: 5, ContextLines: 1},
-		"pattern":            {Path: path, Pattern: "c"},
+		"lines":                {Path: path, LineNumbers: []int{3}},
+		"range":                {Path: path, StartLine: 1, EndLine: 5},
+		"pattern":              {Path: path, Pattern: "c"},
+		"pattern with context": {Path: path, Pattern: "c", ContextLines: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, err := ExtractLines(opts)
