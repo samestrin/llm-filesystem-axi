@@ -350,6 +350,78 @@ func TestReadFileInsideTheFileHasNoNote(t *testing.T) {
 
 func fmtNum(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
+// Epic 55 T2: --start-offset selects by byte and --line-start/--line-count by
+// line, and read-file obeyed the line window and dropped the offset without
+// saying so, exit 0. It is now exit 2 naming the flags.
+//
+// "Nothing was read" is shown twice, as in
+// TestExtractLinesRefusesSelectorsThatCannotCombine: no line of the real file
+// comes back, and a path that does not exist gets the same refusal.
+func TestReadFileRefusesByteOffsetWithLineWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"line-start", []string{"--start-offset", "1", "--line-start", "2"}, "--start-offset cannot be combined with --line-start"},
+		{"line-count", []string{"--start-offset", "1", "--line-count", "1"}, "--start-offset cannot be combined with --line-count"},
+		{"both", []string{"--start-offset", "1", "--line-start", "2", "--line-count", "1"}, "--start-offset cannot be combined with --line-start and --line-count"},
+		{"with max-size", []string{"--start-offset", "1", "--line-start", "2", "--max-size", "9"}, "--start-offset cannot be combined with --line-start"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, file := readFlagFile(t)
+			for _, path := range []string{file, filepath.Join(dir, "absent")} {
+				for _, format := range []string{"json", "toon", "text"} {
+					stdout, stderr, code := runCLI(t, append([]string{"--format", format, "read-file", "--path", path}, tc.args...)...)
+					out := stdout + stderr
+					if code != int(goaxi.ExitUsage) {
+						t.Errorf("%s on %s: exit = %d, want ExitUsage (%d)\n%s", format, filepath.Base(path), code, goaxi.ExitUsage, out)
+					}
+					if !strings.Contains(out, tc.want) {
+						t.Errorf("%s on %s: refusal does not say %q:\n%s", format, filepath.Base(path), tc.want, out)
+					}
+					if strings.Contains(out, readFlagMarker) || hasTOONField(stdout, "content") || strings.Contains(stdout, `"content"`) {
+						t.Errorf("%s on %s: a refusal printed a result:\n%s", format, filepath.Base(path), stdout)
+					}
+				}
+			}
+		})
+	}
+}
+
+// Epic 55 T2: the refusal must not catch a read that selects one way. 0 spells
+// out "unset", and --max-size is a budget, not a selector, so either combines
+// with both kinds of window. Each output is what the binary built at 2e71956,
+// before the refusal, printed; a --max-size that cuts the line window is
+// TestReadFileCutLineWindowSaysSo's.
+func TestReadFileSingleSelectorIsUnchanged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.txt")
+	mustWrite(t, path, "a1\nb2\na3\nb4\n")
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string // the content and lines fields
+		size int
+	}{
+		{"line window with offset 0", []string{"--line-start", "2", "--line-count", "2", "--start-offset", "0"}, "content: \"b2\\na3\\n\"\nlines: 2\n", 6},
+		{"line window with max-size", []string{"--line-start", "2", "--line-count", "2", "--max-size", "50"}, "content: \"b2\\na3\\n\"\nlines: 2\n", 6},
+		{"offset with line flags 0", []string{"--start-offset", "3", "--line-start", "0", "--line-count", "0"}, "content: \"b2\\na3\\nb4\\n\"\nlines: 3\n", 9},
+		{"offset with max-size", []string{"--start-offset", "3", "--max-size", "50"}, "content: \"b2\\na3\\nb4\\n\"\nlines: 3\n", 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, code := runCLI(t, append([]string{"--format", "toon", "read-file", "--path", path}, tc.args...)...)
+			if code != -1 {
+				t.Fatalf("exit %d, want success (-1: exitFunc not called)\n%s%s", code, stdout, stderr)
+			}
+			want := tc.want + "path: " + path + "\nsize: " + strconv.Itoa(tc.size) + "\n"
+			if stdout != want {
+				t.Errorf("output = %q, want %q", stdout, want)
+			}
+		})
+	}
+}
+
 // Epic 24 T2: extract-lines printed `lines: 0` and `content: ""` for a range
 // past the end, a reversed range and --start without --end alike. An agent
 // could not tell "the file has only 3 lines" from "my range was backwards" from
