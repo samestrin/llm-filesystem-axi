@@ -766,3 +766,220 @@ func TestWriteRefusalAndKindsGuardsFlagMissingStatement(t *testing.T) {
 		t.Errorf("the full statement was flagged: %v", p)
 	}
 }
+
+// depthCutMarkerAnchor opens the get-directory-tree depth statement. The
+// sentence it guards stays true — a directory at --depth is not read by
+// design, so it is not a skip — but since epic 52 T2 the directory is
+// marked, so the statement must carry the marker, the count, the hint and
+// both edge rules with it. An agent reading the old sentence alone cannot
+// tell a depth-cut directory from an empty one, which is the exact
+// misreading epic 52 exists to prevent.
+const depthCutMarkerAnchor = "a directory at `--depth` is not read by design so it is not a skip"
+
+// depthCutMarkerProblems returns one message per part of the epic 52
+// depth-cut statement missing from the line that carries the anchor, and one
+// message if no line does.
+func depthCutMarkerProblems(body string) []string {
+	line := ""
+	for _, l := range strings.Split(body, "\n") {
+		if strings.Contains(l, depthCutMarkerAnchor) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		return []string{"no line carries the depth-cut marker statement (looking for: " + depthCutMarkerAnchor + ")"}
+	}
+	var out []string
+	for _, want := range []string{
+		"`truncated: true`", "`depth_limited`", "raise --depth",
+		"is not marked", "not counted in `depth_limited`", "carries no marker",
+	} {
+		if !strings.Contains(line, want) {
+			out = append(out, "the statement is missing "+want)
+		}
+	}
+	return out
+}
+
+// Defends epic 52 T3: both agent-facing docs say a directory the depth limit
+// cut is marked with `truncated: true`, counted in `depth_limited`, hinted
+// with the raise-`--depth` line, that an empty or fully filtered boundary
+// directory is not marked, that an unreadable one goes to `skipped` and is
+// not counted in `depth_limited`, and that a tree no limit cut carries no
+// marker. Without the guard the sentence could rot back to "not read by
+// design", full stop, and a cut directory would again read as an empty one.
+func TestDocsStateTheDepthCutMarker(t *testing.T) {
+	for _, path := range []string{
+		"../../../docs/llm-filesystem-commands.md",
+		"../../../integrations/cli/AGENTS.md",
+	} {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading %s: %v", path, err)
+		}
+		for _, msg := range depthCutMarkerProblems(string(body)) {
+			t.Errorf("%s: %s", path, msg)
+		}
+	}
+}
+
+// largeFilesCapAnchor opens the find-large-files cap statement, anchored on
+// the walk-failure sentence both docs share with get-disk-usage: the cap
+// claim belongs to the same paragraph, and an anchor of its own could rot
+// away while the claim stayed.
+const largeFilesCapAnchor = "`get-disk-usage` and `find-large-files` fail on a missing or unreadable path"
+
+// largeFilesCapProblems returns one message per part of the epic 52
+// find-large-files cap statement missing from the line that carries the
+// anchor, and one message if no line does.
+func largeFilesCapProblems(body string) []string {
+	line := ""
+	for _, l := range strings.Split(body, "\n") {
+		if strings.Contains(l, largeFilesCapAnchor) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		return []string{"no line carries the find-large-files cap statement (looking for: " + largeFilesCapAnchor + ")"}
+	}
+	var out []string
+	for _, want := range []string{
+		"`total` counts every match", "`shown`", "`truncated: true`",
+		"naming `--limit`", "did not cut",
+	} {
+		if !strings.Contains(line, want) {
+			out = append(out, "the statement is missing "+want)
+		}
+	}
+	return out
+}
+
+// Defends epic 52 T3 on the other command: both agent-facing docs say
+// find-large-files counts every match in `total` even when `--limit` cut the
+// list, and that a cut run carries `shown`, `truncated: true` and a hint
+// naming `--limit` while an uncapped run carries none. Without it a doc
+// could keep reading the kept count as the total — the pre-epic-52 report
+// that sized clean-ups against an incomplete list.
+func TestDocsStateTheFindLargeFilesCap(t *testing.T) {
+	for _, path := range []string{
+		"../../../docs/llm-filesystem-commands.md",
+		"../../../integrations/cli/AGENTS.md",
+	} {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading %s: %v", path, err)
+		}
+		for _, msg := range largeFilesCapProblems(string(body)) {
+			t.Errorf("%s: %s", path, msg)
+		}
+	}
+}
+
+// Proves both epic 52 guards can fail: the pre-epic-52 sentences — the tree's
+// unmarked "not a skip" and the walk paragraph silent on the cap — must be
+// flagged, a half statement for each missing part, and the full statements
+// must pass.
+func TestDepthCutAndLargeFilesCapGuardsFlagStaleClaims(t *testing.T) {
+	staleTree := "a symlink is a leaf, not a skip, and a directory at `--depth` is not read by design so it is not a skip. An unreadable root is an error."
+	if p := depthCutMarkerProblems(staleTree); len(p) != 6 {
+		t.Errorf("the pre-epic-52 depth sentence produced %v, want the six missing findings", p)
+	}
+	fullTree := "a directory at `--depth` is not read by design so it is not a skip, but it is marked: a directory the depth limit cut carries `truncated: true`, counted in `depth_limited`, with the hint `N directories at --depth D were not expanded: raise --depth`; an empty or fully filtered directory is not marked, an unreadable one is not counted in `depth_limited`, and a tree no limit cut carries no marker."
+	if p := depthCutMarkerProblems(fullTree); len(p) != 0 {
+		t.Errorf("the full depth statement was flagged: %v", p)
+	}
+
+	staleCap := "`get-disk-usage` and `find-large-files` fail on a missing or unreadable path. A walk that read everything has no `skipped` field."
+	if p := largeFilesCapProblems(staleCap); len(p) != 5 {
+		t.Errorf("the cap-silent walk paragraph produced %v, want the five missing findings", p)
+	}
+	fullCap := "`get-disk-usage` and `find-large-files` fail on a missing or unreadable path. `find-large-files` lists at most `--limit` files, but `total` counts every match: a cut run adds `shown`, `truncated: true` and a hint naming `--limit`; a run `--limit` did not cut carries none."
+	if p := largeFilesCapProblems(fullCap); len(p) != 0 {
+		t.Errorf("the full cap statement was flagged: %v", p)
+	}
+}
+
+// lineWindowCutAnchor is the sentence each agent-facing doc opens its
+// read-file size-budget statement with. Epic 54 T1 made a line window the
+// budget cut short report itself, so the paragraph that used to describe only
+// the byte read — truncated, total_size, next_offset, resume with
+// --start-offset — now has to say the line-window case as well. An agent that
+// reads the old sentence alone concludes a line read is never cut, and treats
+// a two-character answer to a two-line request as the whole answer: the exact
+// "part of the answer returned as the whole answer" this repo exists to
+// prevent. The anchor is per file because the two docs open the statement
+// differently.
+var lineWindowCutAnchors = map[string]string{
+	"../../../docs/llm-filesystem-commands.md": "A read larger than the size budget is **truncated, not refused**.",
+	"../../../integrations/cli/AGENTS.md":      "**Large reads truncate. They do not fail.**",
+}
+
+// lineWindowCutProblems returns one message per part of the epic 54 line-window
+// statement missing from the line that carries the anchor, and one message if
+// no line does.
+func lineWindowCutProblems(anchor, body string) []string {
+	line := ""
+	for _, l := range strings.Split(body, "\n") {
+		if strings.Contains(l, anchor) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		return []string{"no line carries the read-file truncation statement (looking for: " + anchor + ")"}
+	}
+	var out []string
+	for _, want := range []string{
+		"`truncated`", "`total_size`", "came back in full",
+		"no `next_offset`", "first line not returned in full",
+		"raises `--max-size`", "did not cut",
+	} {
+		if !strings.Contains(line, want) {
+			out = append(out, "the statement is missing "+want)
+		}
+	}
+	return out
+}
+
+// Defends epic 54 T2: both agent-facing docs say a line window the size budget
+// cut comes back `truncated` with `total_size` and a note saying how many
+// requested lines came back in full, that it carries no `next_offset`, that
+// the next step re-reads from the first line not returned in full or raises
+// `--max-size` when no complete line came back, and that a window the budget
+// did not cut is unchanged. Without the guard the paragraph could rot back to
+// the byte read only, and a cut line window would again read as a whole one.
+func TestDocsStateTheLineWindowCut(t *testing.T) {
+	for path, anchor := range lineWindowCutAnchors {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading %s: %v", path, err)
+		}
+		for _, msg := range lineWindowCutProblems(anchor, string(body)) {
+			t.Errorf("%s: %s", path, msg)
+		}
+	}
+}
+
+// Proves the epic 54 guard can fail: the pre-epic-54 paragraph — the byte read
+// alone — must be flagged for every missing part, a half statement for each
+// one it drops, and the full statements must pass.
+func TestLineWindowCutGuardFlagsStaleClaims(t *testing.T) {
+	staleDoc := "A read larger than the size budget is **truncated, not refused**. The result carries `truncated`, `total_size` and `next_offset`, and exits `0`. Resume with `--start-offset <next_offset>`, or take the whole file with `--full`."
+	if p := lineWindowCutProblems(lineWindowCutAnchors["../../../docs/llm-filesystem-commands.md"], staleDoc); len(p) != 5 {
+		t.Errorf("the pre-epic-54 read paragraph produced %v, want the five missing findings", p)
+	}
+	staleAgent := "**Large reads truncate. They do not fail.** A file over the size budget comes back as a leading *prefix*, with `truncated`, `total_size` and `next_offset`, at exit 0. Resume with `--start-offset <next_offset>`."
+	if p := lineWindowCutProblems(lineWindowCutAnchors["../../../integrations/cli/AGENTS.md"], staleAgent); len(p) != 5 {
+		t.Errorf("the pre-epic-54 agent paragraph produced %v, want the five missing findings", p)
+	}
+	half := "A line window the budget cut comes back `truncated` with `total_size`, a note saying how many lines came back in full, and no `next_offset`."
+	if p := lineWindowCutProblems("A line window", "A line window "+half); len(p) != 3 {
+		t.Errorf("the half statement produced %v, want the three missing findings", p)
+	}
+	fullDoc := "A line window is flagged the same way when the size budget cuts it: `truncated`, `total_size` and a note saying how many of the requested lines came back in full, at exit `0`, with no `next_offset`; the next step re-reads from the first line not returned in full, or raises `--max-size` when no complete line came back. A window the budget did not cut carries neither."
+	if p := lineWindowCutProblems("A line window", fullDoc); len(p) != 0 {
+		t.Errorf("the full statement was flagged: %v", p)
+	}
+}
