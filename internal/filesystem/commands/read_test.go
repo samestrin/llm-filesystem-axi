@@ -405,6 +405,89 @@ func TestExtractLinesUsageErrors(t *testing.T) {
 	})
 }
 
+// Epic 55 T1: --lines, --start/--end and --pattern each select lines on their
+// own, and extract-lines obeyed one and dropped the rest without saying so:
+// --pattern a --lines 2 printed line 2 with exit 0, so a caller believed a
+// filter ran that did not. --end alone printed nothing, and --context did
+// nothing without --pattern. Each is now exit 2 naming the flags.
+//
+// "Nothing was read" is shown twice, as TestNegativeReadFlagIsRefusedBeforeReading
+// does: no line of the real file comes back in any format, and a path that does
+// not exist gets the same refusal, not a not-found error.
+func TestExtractLinesRefusesSelectorsThatCannotCombine(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"pattern and lines", []string{"--pattern", "two", "--lines", "2"}, "--pattern cannot be combined with --lines"},
+		{"pattern and range", []string{"--pattern", "two", "--start", "2", "--end", "3"}, "--pattern cannot be combined with --start and --end"},
+		{"pattern and start", []string{"--pattern", "two", "--start", "2"}, "--pattern cannot be combined with --start"},
+		{"pattern and end", []string{"--pattern", "two", "--end", "3"}, "--pattern cannot be combined with --end"},
+		{"lines and range", []string{"--lines", "1", "--start", "2", "--end", "3"}, "--lines cannot be combined with --start and --end"},
+		{"lines and start", []string{"--lines", "1", "--start", "2"}, "--lines cannot be combined with --start"},
+		{"lines and end", []string{"--lines", "1", "--end", "3"}, "--lines cannot be combined with --end"},
+		// 0 is a value given to --lines, not --lines left unset.
+		{"pattern and line 0", []string{"--pattern", "two", "--lines", "0"}, "--pattern cannot be combined with --lines"},
+		{"end without start", []string{"--end", "2"}, "--start is required with --end"},
+		{"context and lines", []string{"--context", "1", "--lines", "2"}, "--context applies only with --pattern"},
+		{"context and range", []string{"--context", "1", "--start", "2", "--end", "2"}, "--context applies only with --pattern"},
+		{"context alone", []string{"--context", "1"}, "--context applies only with --pattern"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, file := readFlagFile(t)
+			for _, path := range []string{file, filepath.Join(dir, "absent")} {
+				for _, format := range []string{"json", "toon", "text"} {
+					stdout, stderr, code := runCLI(t, append([]string{"--format", format, "extract-lines", "--path", path}, tc.args...)...)
+					out := stdout + stderr
+					if code != int(goaxi.ExitUsage) {
+						t.Errorf("%s on %s: exit = %d, want ExitUsage (%d)\n%s", format, filepath.Base(path), code, goaxi.ExitUsage, out)
+					}
+					if !strings.Contains(out, tc.want) {
+						t.Errorf("%s on %s: refusal does not say %q:\n%s", format, filepath.Base(path), tc.want, out)
+					}
+					if strings.Contains(out, readFlagMarker) || hasTOONField(stdout, "content") || strings.Contains(stdout, `"content"`) {
+						t.Errorf("%s on %s: a refusal printed a result:\n%s", format, filepath.Base(path), stdout)
+					}
+				}
+			}
+		})
+	}
+}
+
+// Epic 55 T1: the refusals must not catch a call that selects one way. Each
+// output here is what the binary built at 56e8ec7, before them, printed; the
+// goldens in TestTextFileReadOutputIsUnchanged cover the same without --context
+// or a zero, which spells out "unset" and so combines with anything.
+func TestExtractLinesSingleSelectorIsUnchanged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.txt")
+	mustWrite(t, path, "a1\nb2\na3\nb4\n")
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string // the content as TOON quotes it
+		n    int
+	}{
+		{"lines", []string{"--lines", "4,1", "--context", "0", "--start", "0", "--end", "0"}, `"1: a1\n4: b4\n"`, 2},
+		{"range", []string{"--start", "2", "--end", "3", "--context", "0"}, `"2: b2\n3: a3\n"`, 2},
+		{"pattern", []string{"--pattern", "a", "--context", "0", "--start", "0", "--end", "0"}, `"1: a1\n-- match at line 1 --\n3: a3\n-- match at line 3 --\n"`, 2},
+		{"pattern with context", []string{"--pattern", "a3", "--context", "1"}, `"2: b2\n3: a3\n4: b4\n"`, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, code := runCLI(t, append([]string{"--format", "toon", "extract-lines", "--path", path}, tc.args...)...)
+			if code != -1 {
+				t.Fatalf("exit %d, want success (-1: exitFunc not called)\n%s%s", code, stdout, stderr)
+			}
+			want := "content: " + tc.want + "\nlines: " + strconv.Itoa(tc.n) + "\npath: " + path + "\n"
+			if stdout != want {
+				t.Errorf("output = %q, want %q", stdout, want)
+			}
+		})
+	}
+}
+
 // The past-the-end half of T2. Each case pins exactly which of total_lines and
 // note appear: a wholly-past request gets both (nothing came back, so it needs
 // saying); a clipped range gets total_lines alone (it returned real lines, and
@@ -432,10 +515,6 @@ func TestExtractLinesPastTheEnd(t *testing.T) {
 		{"range fully inside", []string{"--start", "1", "--end", "3"}, "1: a\n2: b\n3: c\n", false, false},
 		// The last line exactly: not clipped.
 		{"range ending on the last line", []string{"--start", "3", "--end", "3"}, "3: c\n", false, false},
-		// --lines and a range win over --pattern, so the pattern was never
-		// searched for and must not be reported as unmatched (epic 53 T1).
-		{"lines over a pattern", []string{"--lines", "2", "--pattern", "zzz"}, "2: b\n", false, false},
-		{"range over a pattern", []string{"--start", "1", "--end", "2", "--pattern", "zzz"}, "1: a\n2: b\n", false, false},
 	}
 
 	for _, tc := range cases {
@@ -560,8 +639,8 @@ func TestExtractLinesPatternNoMatchSaysSo(t *testing.T) {
 // Epic 53 T1: --format text printed only the content, so every result that was
 // empty for a reason — --lines 99, a range past the end — came out as one blank
 // line with its note dropped. The search-code step belongs to a pattern that was
-// searched for and missed: a past-the-end request, a pattern --lines overrode
-// and a binary file, whose lines were never searched, must not offer it.
+// searched for and missed: a past-the-end request and a binary file, whose lines
+// were never searched, must not offer it.
 func TestExtractLinesTextPrintsTheNoteOfAnEmptyResult(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "f.txt")
 	mustWrite(t, path, "a\nb\nc\n")
@@ -575,8 +654,6 @@ func TestExtractLinesTextPrintsTheNoteOfAnEmptyResult(t *testing.T) {
 	}{
 		{"lines past the end", []string{"--path", path, "--lines", "99"}, "line 99 is past the end: the file has 3 lines\n"},
 		{"range past the end", []string{"--path", path, "--start", "50", "--end", "60"}, "lines 50-60 are past the end: the file has 3 lines\n"},
-		{"lines past the end over a pattern", []string{"--path", path, "--lines", "99", "--pattern", "zzz"}, "line 99 is past the end: the file has 3 lines\n"},
-		{"range past the end over a pattern", []string{"--path", path, "--start", "8", "--end", "9", "--pattern", "zzz"}, "lines 8-9 are past the end: the file has 3 lines\n"},
 		{"pattern in a binary file", []string{"--path", bin, "--pattern", "zzz"}, "binary file: content not returned. Inspect it with a hex dump: xxd " + bin + " | head\n"},
 		// Lines that came back print as they always did, with nothing added.
 		{"clipped range", []string{"--path", path, "--start", "3", "--end", "9"}, "3: c\n\n"},
@@ -606,7 +683,7 @@ func TestExtractLinesWithoutAPatternOffersNoSearch(t *testing.T) {
 		args []string
 	}{
 		{"no selector", nil},
-		{"end alone", []string{"--end", "2"}},
+		{"line 0", []string{"--lines", "0"}},
 		{"empty pattern", []string{"--pattern", ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

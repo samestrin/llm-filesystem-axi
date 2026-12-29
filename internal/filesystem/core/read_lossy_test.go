@@ -163,9 +163,8 @@ func TestExtractLinesReportsInvalidUTF8(t *testing.T) {
 	}{
 		{"range", ExtractLinesOptions{StartLine: 2, EndLine: 4}, 3, "the first on line 2"},
 		{"lines", ExtractLinesOptions{LineNumbers: []int{3}}, 2, "the first on line 3"},
-		// --lines with --context reads every line first and emits in map order;
-		// the first line is the lowest, whatever order the lines came out in.
-		{"lines with context", ExtractLinesOptions{LineNumbers: []int{4, 3, 2}, ContextLines: 1}, 3, "the first on line 2"},
+		// The first line is the lowest, whatever order the lines were asked for.
+		{"lines out of order", ExtractLinesOptions{LineNumbers: []int{4, 3, 2}}, 3, "the first on line 2"},
 		{"pattern", ExtractLinesOptions{Pattern: "more"}, 2, "the first on line 3"},
 		{"pattern with context", ExtractLinesOptions{Pattern: "end", ContextLines: 1}, 2, "the first on line 3"},
 		{"lines that exclude the bad bytes", ExtractLinesOptions{LineNumbers: []int{1, 4}}, 0, ""},

@@ -264,10 +264,9 @@ func extractLinesCmd() *cobra.Command {
 			}
 			OutputResultAXI(result, nil,
 				func() []string {
-					// Only for a pattern that was searched for and missed:
-					// --lines and a range win over --pattern, and a binary
-					// file's lines were never searched.
-					if pattern == "" || len(lineNumbers) > 0 || startLine > 0 || result.Binary || result.Lines > 0 {
+					// Only for a pattern that was searched for and missed: a
+					// binary file's lines were never searched.
+					if pattern == "" || result.Binary || result.Lines > 0 {
 						return nil
 					}
 					return []string{
