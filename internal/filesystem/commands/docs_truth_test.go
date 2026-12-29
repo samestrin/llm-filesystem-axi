@@ -900,3 +900,86 @@ func TestDepthCutAndLargeFilesCapGuardsFlagStaleClaims(t *testing.T) {
 		t.Errorf("the full cap statement was flagged: %v", p)
 	}
 }
+
+// lineWindowCutAnchor is the sentence each agent-facing doc opens its
+// read-file size-budget statement with. Epic 54 T1 made a line window the
+// budget cut short report itself, so the paragraph that used to describe only
+// the byte read — truncated, total_size, next_offset, resume with
+// --start-offset — now has to say the line-window case as well. An agent that
+// reads the old sentence alone concludes a line read is never cut, and treats
+// a two-character answer to a two-line request as the whole answer: the exact
+// "part of the answer returned as the whole answer" this repo exists to
+// prevent. The anchor is per file because the two docs open the statement
+// differently.
+var lineWindowCutAnchors = map[string]string{
+	"../../../docs/llm-filesystem-commands.md": "A read larger than the size budget is **truncated, not refused**.",
+	"../../../integrations/cli/AGENTS.md":      "**Large reads truncate. They do not fail.**",
+}
+
+// lineWindowCutProblems returns one message per part of the epic 54 line-window
+// statement missing from the line that carries the anchor, and one message if
+// no line does.
+func lineWindowCutProblems(anchor, body string) []string {
+	line := ""
+	for _, l := range strings.Split(body, "\n") {
+		if strings.Contains(l, anchor) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		return []string{"no line carries the read-file truncation statement (looking for: " + anchor + ")"}
+	}
+	var out []string
+	for _, want := range []string{
+		"`truncated`", "`total_size`", "came back in full",
+		"no `next_offset`", "first line not returned in full",
+		"raises `--max-size`", "did not cut",
+	} {
+		if !strings.Contains(line, want) {
+			out = append(out, "the statement is missing "+want)
+		}
+	}
+	return out
+}
+
+// Defends epic 54 T2: both agent-facing docs say a line window the size budget
+// cut comes back `truncated` with `total_size` and a note saying how many
+// requested lines came back in full, that it carries no `next_offset`, that
+// the next step re-reads from the first line not returned in full or raises
+// `--max-size` when no complete line came back, and that a window the budget
+// did not cut is unchanged. Without the guard the paragraph could rot back to
+// the byte read only, and a cut line window would again read as a whole one.
+func TestDocsStateTheLineWindowCut(t *testing.T) {
+	for path, anchor := range lineWindowCutAnchors {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading %s: %v", path, err)
+		}
+		for _, msg := range lineWindowCutProblems(anchor, string(body)) {
+			t.Errorf("%s: %s", path, msg)
+		}
+	}
+}
+
+// Proves the epic 54 guard can fail: the pre-epic-54 paragraph — the byte read
+// alone — must be flagged for every missing part, a half statement for each
+// one it drops, and the full statements must pass.
+func TestLineWindowCutGuardFlagsStaleClaims(t *testing.T) {
+	staleDoc := "A read larger than the size budget is **truncated, not refused**. The result carries `truncated`, `total_size` and `next_offset`, and exits `0`. Resume with `--start-offset <next_offset>`, or take the whole file with `--full`."
+	if p := lineWindowCutProblems(lineWindowCutAnchors["../../../docs/llm-filesystem-commands.md"], staleDoc); len(p) != 5 {
+		t.Errorf("the pre-epic-54 read paragraph produced %v, want the five missing findings", p)
+	}
+	staleAgent := "**Large reads truncate. They do not fail.** A file over the size budget comes back as a leading *prefix*, with `truncated`, `total_size` and `next_offset`, at exit 0. Resume with `--start-offset <next_offset>`."
+	if p := lineWindowCutProblems(lineWindowCutAnchors["../../../integrations/cli/AGENTS.md"], staleAgent); len(p) != 5 {
+		t.Errorf("the pre-epic-54 agent paragraph produced %v, want the five missing findings", p)
+	}
+	half := "A line window the budget cut comes back `truncated` with `total_size`, a note saying how many lines came back in full, and no `next_offset`."
+	if p := lineWindowCutProblems("A line window", "A line window "+half); len(p) != 3 {
+		t.Errorf("the half statement produced %v, want the three missing findings", p)
+	}
+	fullDoc := "A line window is flagged the same way when the size budget cuts it: `truncated`, `total_size` and a note saying how many of the requested lines came back in full, at exit `0`, with no `next_offset`; the next step re-reads from the first line not returned in full, or raises `--max-size` when no complete line came back. A window the budget did not cut carries neither."
+	if p := lineWindowCutProblems("A line window", fullDoc); len(p) != 0 {
+		t.Errorf("the full statement was flagged: %v", p)
+	}
+}
