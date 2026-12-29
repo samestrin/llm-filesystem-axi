@@ -679,6 +679,7 @@ type EditFileOptions struct {
 	Operation   string
 	Line        int
 	Content     string
+	ContentSet  bool // --content was given, which an empty Content does not show
 	AllowedDirs []string
 }
 
@@ -689,6 +690,10 @@ func EditFile(opts EditFileOptions) (*EditResult, error) {
 	}
 	if opts.Operation == "" {
 		return nil, usageErrorf("operation is required")
+	}
+	// The content was dropped and the line deleted, exit 0 (epic 55 T2).
+	if opts.Operation == "delete" && (opts.ContentSet || opts.Content != "") {
+		return nil, usageErrorf("--content cannot be combined with --operation delete")
 	}
 
 	// Normalize and validate path

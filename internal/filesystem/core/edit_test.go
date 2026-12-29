@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -558,5 +559,36 @@ func TestReportAfterT1ChangesOnlyTheDryRunLockNote(t *testing.T) {
 	}
 	if got := reportAfterT1(reportGolden["lock-unavailable"][true], true); !strings.Contains(got, `message="Would modify"`+"\n") {
 		t.Errorf("dry-run lock-unavailable after T1 = %q, want a plain \"Would modify\"", got)
+	}
+}
+
+// Epic 55 T2: a caller of EditFile that sets Content for a delete, and not
+// ContentSet, is refused too: the flag only adds the empty string, which Content
+// alone cannot show. The delete must not have happened.
+func TestEditFileDeleteRefusesContent(t *testing.T) {
+	const body = "one\ntwo\n"
+	for name, opts := range map[string]EditFileOptions{
+		"content":            {Content: "x"},
+		"explicit but empty": {ContentSet: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "f.txt")
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			opts.Path, opts.Operation, opts.Line = path, "delete", 2
+			_, err := EditFile(opts)
+			var usage *UsageError
+			if !errors.As(err, &usage) {
+				t.Errorf("err = %v, want a UsageError", err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != body {
+				t.Errorf("file changed to %q", got)
+			}
+		})
 	}
 }
