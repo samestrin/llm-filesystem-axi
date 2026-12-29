@@ -2,6 +2,7 @@ package commands
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -131,6 +132,65 @@ func TestDocsStateTheMoveCopyOverwriteGate(t *testing.T) {
 		for _, msg := range overwriteGateProblems(string(body)) {
 			t.Errorf("%s: %s", doc, msg)
 		}
+	}
+}
+
+// extractGate matches a statement that extract-archive is gated when it would
+// replace a file. The clause must stay in one sentence: extract-archive named
+// in one and the sync-directories gate in the next is not the claim.
+var extractGate = regexp.MustCompile(`extract-archive[^.;]*would replace a file`)
+
+// statesExtractGate reports whether body says so, whatever its line wrapping
+// and backticks.
+func statesExtractGate(body string) bool {
+	return extractGate.MatchString(strings.ReplaceAll(strings.Join(strings.Fields(body), " "), "`", ""))
+}
+
+// Defends epic 50's gate in every list of gated commands. extract-archive once
+// replaced files and only counted them, so the lists left it out; a list that
+// still does tells a caller that extracting over their files needs no
+// --confirm. The README states the gate twice, so each place is checked alone:
+// one of them being right must not hide the other.
+func TestDocsStateTheExtractOverwriteGate(t *testing.T) {
+	read := func(path string) string {
+		t.Helper()
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading %s: %v", path, err)
+		}
+		return string(body)
+	}
+	readme := read("../../../README.md")
+	limits := ""
+	for _, line := range strings.Split(readme, "\n") {
+		if strings.HasPrefix(line, "Deletes and overwrites are gated.") {
+			limits = line
+		}
+	}
+	for where, body := range map[string]string{
+		"README.md, the \"Deletes and overwrites are gated\" paragraph": limits,
+		"README.md, the known gaps":                                     strings.Join(readmeGapBullets(readme), "\n"),
+		"docs/axi-catalog-entry.yaml, the exception":                    strings.Join(catalogExceptionItems(read("../../../docs/axi-catalog-entry.yaml")), "\n"),
+		"docs/llm-filesystem-commands.md":                               read("../../../docs/llm-filesystem-commands.md"),
+		"integrations/cli/AGENTS.md":                                    read("../../../integrations/cli/AGENTS.md"),
+		"integrations/claude-code/skill/SKILL.md":                       read("../../../integrations/claude-code/skill/SKILL.md"),
+	} {
+		if !statesExtractGate(body) {
+			t.Errorf("%s does not say extract-archive needs --confirm when it would replace a file", where)
+		}
+	}
+}
+
+// Proves the extract gate guard can fail: the pre-epic-50 list, which gated
+// sync-directories but not extract-archive, must not pass.
+func TestExtractGateGuardFlagsMissingStatement(t *testing.T) {
+	stale := "`extract-archive` checks the archive first. `sync-directories` needs `--confirm` when it would replace a file."
+	if statesExtractGate(stale) {
+		t.Error("a list that gates only sync-directories passed the extract gate guard")
+	}
+	full := "`extract-archive` needs `--confirm` when it\nwould replace a file."
+	if !statesExtractGate(full) {
+		t.Error("the full extract gate statement was flagged")
 	}
 }
 
