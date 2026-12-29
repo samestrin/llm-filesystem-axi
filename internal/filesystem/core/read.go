@@ -63,6 +63,11 @@ type ReadFileOptions struct {
 // exact --start-offset that resumes where this read stopped, so the agent does
 // no arithmetic. All three are omitempty: their absence means a complete read.
 //
+// A line window cut by the size budget sets Truncated and TotalSize too, but
+// never NextOffset, which is a byte offset: it resumes from the first line not
+// returned in full, which Lines counts up to, and Note says how far it got
+// (epic 54 T1).
+//
 // A read that starts at or past the end returns size 0, which on its own reads
 // as an empty file. Note says the start was past the end, and TotalSize (byte
 // offset) or TotalLines (line start) gives the file's real extent, so the agent
@@ -206,8 +211,11 @@ func ReadFile(opts ReadFileOptions) (*ReadFileResult, error) {
 
 	// Fit to the estimated-JSON budget, which catches escape-heavy content that
 	// fits in bytes but not in encoded characters.
+	var lineWindowCut bool
+	windowLines := lines
 	if maxSize > 0 {
 		if kept, cut := fitToBudget(content, maxSize); cut {
+			lineWindowCut = lineRangeRead
 			content = kept
 			lines = strings.Count(content, "\n")
 		}
@@ -216,7 +224,8 @@ func ReadFile(opts ReadFileOptions) (*ReadFileResult, error) {
 	// Truncated means bytes remain past what was returned. Derived from the file
 	// rather than from which branch ran, so a resume that stops short is flagged
 	// exactly like a first read that does. A line-range read is excluded: its
-	// window is the caller's own, and its end is not a byte offset.
+	// window is the caller's own, and its end is not a byte offset. One the size
+	// budget cut short is flagged below.
 	truncated := !lineRangeRead &&
 		int64(opts.StartOffset)+int64(len(content)) < totalSize
 
@@ -233,6 +242,17 @@ func ReadFile(opts ReadFileOptions) (*ReadFileResult, error) {
 		// A byte offset into the file, so it resumes exactly where this read
 		// stopped — including when this read was itself a resume.
 		res.NextOffset = int64(opts.StartOffset) + int64(len(content))
+	}
+
+	// The caller asked for these lines and did not get them all. Lines counts
+	// only the complete ones, so a line cut part way is not in it.
+	if lineWindowCut {
+		res.Truncated = true
+		res.TotalSize = totalSize
+		res.Note = fmt.Sprintf("the size budget cut the line window: %s of %d came back in full", countOf(lines, "line"), windowLines)
+		if content != "" && !strings.HasSuffix(content, "\n") {
+			res.Note += "; the last line returned was cut part way"
+		}
 	}
 
 	// A start past the end is still a successful read — the remainder really is
@@ -253,7 +273,8 @@ func ReadFile(opts ReadFileOptions) (*ReadFileResult, error) {
 
 	// Counted on the content actually returned, after every cut above, so a
 	// window that leaves the bad bytes out is not marked (epic 38 T1). A
-	// past-the-end read returns nothing, so it never reaches here with a note.
+	// past-the-end read returns nothing, so the only note already here is that
+	// of a cut line window, and both are kept.
 	if n, first := invalidUTF8(content); n > 0 {
 		res.Lossy = true
 		res.Replaced = n
@@ -267,7 +288,11 @@ func ReadFile(opts ReadFileOptions) (*ReadFileResult, error) {
 			where = fmt.Sprintf("at byte offset %d", start+int64(first))
 			cuts = windowCuts(path, start, content)
 		}
-		res.Note = lossyNote(n, where, cuts)
+		note := lossyNote(n, where, cuts)
+		if res.Note != "" {
+			note = res.Note + "; " + note
+		}
+		res.Note = note
 	}
 
 	return res, nil

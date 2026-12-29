@@ -50,7 +50,7 @@ func TestReadFileCutLineWindowSaysSo(t *testing.T) {
 			"the size budget cut the line window: 2 lines of 3 came back in full",
 			" --line-start 3 --line-count 1"},
 		{"a line kept and the next cut part way", "a\n" + strings.Repeat("b", 40) + "\nc\n", []string{"--line-count", "3", "--max-size", "20"},
-			"a\n" + strings.Repeat("b", 17), 1, 45,
+			"a\n" + strings.Repeat("b", 16), 1, 45,
 			"the size budget cut the line window: 1 line of 3 came back in full; the last line returned was cut part way",
 			" --line-start 2 --line-count 2"},
 	}

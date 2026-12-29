@@ -73,6 +73,9 @@ func readFileCmd() *cobra.Command {
 					if !result.Truncated {
 						return nil
 					}
+					if lineStart > 0 || lineCount > 0 {
+						return []string{cutLineWindowStep(result, lineStart, lineCount)}
+					}
 
 					var steps []string
 					if result.NextOffset > 0 {
@@ -114,6 +117,31 @@ func readFileCmd() *cobra.Command {
 	cmd.MarkFlagRequired("path")
 
 	return cmd
+}
+
+// cutLineWindowStep is the command that continues a line window the size budget
+// cut. It starts at the first line not returned in full, so a line cut part way
+// is read again whole. With no complete line returned that start would never
+// advance, so the step lifts the budget on the same window instead.
+func cutLineWindowStep(result *core.ReadFileResult, lineStart, lineCount int) string {
+	if result.Lines > 0 {
+		lineStart = max(lineStart, 1) + result.Lines
+		if lineCount > 0 {
+			lineCount -= result.Lines
+		}
+	}
+
+	command := "llm-filesystem read-file --path " + shellQuote(result.Path)
+	if lineStart > 0 {
+		command += fmt.Sprintf(" --line-start %d", lineStart)
+	}
+	if lineCount > 0 {
+		command += fmt.Sprintf(" --line-count %d", lineCount)
+	}
+	if result.Lines > 0 {
+		return "Continue: " + command
+	}
+	return "The first line alone is over the size budget; raise --max-size, or lift it: " + command + " --max-size -1"
 }
 
 func readMultipleFilesCmd() *cobra.Command {
