@@ -410,8 +410,6 @@ func lossyNote(replaced int, where string, cuts []string) string {
 
 // firstLossyLine is the lowest file line number among extract-lines' output
 // lines holding invalid UTF-8, read from the "N: " prefix each one carries.
-// The lowest, not the first printed: --lines with --context prints in map
-// order.
 func firstLossyLine(content string) int {
 	first := 0
 	for _, line := range strings.Split(content, "\n") {
@@ -997,15 +995,42 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 	if err := refuseNegative("--context", int64(opts.ContextLines)); err != nil {
 		return nil, err
 	}
-	// Both used to fall through to an empty result that printed exactly like a
-	// range past the end. Neither is a question about the file, so neither is
+	// --lines, --start/--end and --pattern each select lines on their own. Given
+	// two, one won and the other was dropped without a word, so a caller
+	// believed a filter ran that did not (epic 55 T1). Refused before the
+	// pairing checks below, so a lone --start is not told to add an --end that
+	// --pattern would then refuse.
+	var rangeFlags []string
+	if opts.StartLine > 0 {
+		rangeFlags = append(rangeFlags, "--start")
+	}
+	if opts.EndLine > 0 {
+		rangeFlags = append(rangeFlags, "--end")
+	}
+	if opts.Pattern != "" && len(opts.LineNumbers) > 0 {
+		return nil, usageErrorf("--pattern cannot be combined with --lines")
+	}
+	if opts.Pattern != "" && len(rangeFlags) > 0 {
+		return nil, usageErrorf("--pattern cannot be combined with %s", strings.Join(rangeFlags, " and "))
+	}
+	if len(opts.LineNumbers) > 0 && len(rangeFlags) > 0 {
+		return nil, usageErrorf("--lines cannot be combined with %s", strings.Join(rangeFlags, " and "))
+	}
+	// These used to fall through to an empty result that printed exactly like a
+	// range past the end. None is a question about the file, so none is
 	// worth reading it for. --start equal to --end is one line: both ends are
 	// inclusive.
 	if opts.StartLine > 0 && opts.EndLine <= 0 {
 		return nil, usageErrorf("--end is required with --start")
 	}
+	if opts.EndLine > 0 && opts.StartLine <= 0 {
+		return nil, usageErrorf("--start is required with --end")
+	}
 	if opts.StartLine > 0 && opts.StartLine > opts.EndLine {
 		return nil, usageErrorf("--start %d is greater than --end %d", opts.StartLine, opts.EndLine)
+	}
+	if opts.ContextLines > 0 && opts.Pattern == "" {
+		return nil, usageErrorf("--context applies only with --pattern")
 	}
 
 	// Validate path
@@ -1058,8 +1083,8 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 	currentLine := 0
 	var allLines []string
 
-	// Read all lines first if we need context or pattern matching
-	if opts.Pattern != "" || opts.ContextLines > 0 {
+	// Read all lines first for pattern matching, which may need context
+	if opts.Pattern != "" {
 		for scanner.Scan() {
 			allLines = append(allLines, scanner.Text())
 		}
@@ -1074,45 +1099,23 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 			lineSet[ln] = true
 		}
 
-		if len(allLines) == 0 {
-			file.Seek(0, 0)
-			scanner = bufio.NewScanner(file)
-			for scanner.Scan() {
-				currentLine++
-				if lineSet[currentLine] {
-					result.WriteString(fmt.Sprintf("%d: %s\n", currentLine, scanner.Text()))
-					linesExtracted++
-				}
-			}
-		} else {
-			for ln := range lineSet {
-				if ln > 0 && ln <= len(allLines) {
-					result.WriteString(fmt.Sprintf("%d: %s\n", ln, allLines[ln-1]))
-					linesExtracted++
-				}
+		for scanner.Scan() {
+			currentLine++
+			if lineSet[currentLine] {
+				result.WriteString(fmt.Sprintf("%d: %s\n", currentLine, scanner.Text()))
+				linesExtracted++
 			}
 		}
 	} else if opts.StartLine > 0 && opts.EndLine > 0 {
 		// Extract by range
-		if len(allLines) == 0 {
-			file.Seek(0, 0)
-			scanner = bufio.NewScanner(file)
-			for scanner.Scan() {
-				currentLine++
-				if currentLine >= opts.StartLine && currentLine <= opts.EndLine {
-					result.WriteString(fmt.Sprintf("%d: %s\n", currentLine, scanner.Text()))
-					linesExtracted++
-				}
-				if currentLine > opts.EndLine {
-					break
-				}
+		for scanner.Scan() {
+			currentLine++
+			if currentLine >= opts.StartLine && currentLine <= opts.EndLine {
+				result.WriteString(fmt.Sprintf("%d: %s\n", currentLine, scanner.Text()))
+				linesExtracted++
 			}
-		} else {
-			for i := opts.StartLine; i <= opts.EndLine && i <= len(allLines); i++ {
-				if i > 0 {
-					result.WriteString(fmt.Sprintf("%d: %s\n", i, allLines[i-1]))
-					linesExtracted++
-				}
+			if currentLine > opts.EndLine {
+				break
 			}
 		}
 	} else if opts.Pattern != "" {
@@ -1135,9 +1138,8 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 
 	// A scan stops at a line longer than its token limit and says so only here.
 	// Unchecked, that looked like EOF: the count below became a false file
-	// length and the lines after the long one vanished, all with exit 0. This
-	// one check covers the read-everything pass too: scanner is still that
-	// scan's, or was replaced by a rescan that stops at the same line.
+	// length and the lines after the long one vanished, all with exit 0. All
+	// three selectors read through this one scanner.
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("error reading file: %w", err)
 	}
@@ -1172,8 +1174,6 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 			res.Note = fmt.Sprintf("%s past the end: the file has %s", requestedRange(opts.StartLine, opts.EndLine), countOf(total, "line"))
 		}
 	case opts.Pattern != "" && linesExtracted == 0:
-		// The pattern was searched for: --lines is the first case, and a range
-		// that ends inside the file always returns a line.
 		res.TotalLines = total
 		res.Note = fmt.Sprintf("no line matches \"%s\": the file has %s", opts.Pattern, countOf(total, "line"))
 	}
