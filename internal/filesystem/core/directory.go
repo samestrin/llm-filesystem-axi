@@ -266,6 +266,9 @@ type GetDirectoryTreeOptions struct {
 	AllowedDirs  []string
 }
 
+// DefaultTreeDepth is the depth GetDirectoryTree walks when none is given.
+const DefaultTreeDepth = 5
+
 // GetDirectoryTreeResult represents the result of a directory tree operation
 type GetDirectoryTreeResult struct {
 	BasePath     string    `json:"base_path"`
@@ -274,6 +277,9 @@ type GetDirectoryTreeResult struct {
 	TotalFiles   int       `json:"total_files"`
 	TotalSize    int64     `json:"total_size"`
 	DepthLimited int       `json:"depth_limited,omitempty"`
+	// EffectiveDepth is the depth the walk used, for the command's hint. It is
+	// not printed.
+	EffectiveDepth int `json:"-"`
 	// Skipped lists what the walk could not read below the root. It is nil
 	// when nothing was skipped, so a clean tree carries no marker. An unreadable
 	// directory at the depth limit is skipped and is not counted as depth-limited.

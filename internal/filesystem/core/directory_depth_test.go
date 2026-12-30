@@ -303,3 +303,26 @@ func TestGetDirectoryTreeDepthProbeReportsEntryInfoFailure(t *testing.T) {
 		t.Fatalf("skipped = %+v, want one entry starting %q", res.Skipped, want)
 	}
 }
+
+// The command kept its own copy of the default to name the depth in its hint,
+// and that copy could drift. Core reports the depth it walked instead, and the
+// field stays out of the JSON because it is for the hint, not the caller.
+func TestGetDirectoryTreeReportsTheEffectiveDepth(t *testing.T) {
+	root := t.TempDir()
+	for _, c := range []struct{ asked, want int }{{0, DefaultTreeDepth}, {1, 1}, {7, 7}} {
+		result, err := GetDirectoryTree(GetDirectoryTreeOptions{Path: root, MaxDepth: c.asked})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.EffectiveDepth != c.want {
+			t.Errorf("depth %d: EffectiveDepth = %d, want %d", c.asked, result.EffectiveDepth, c.want)
+		}
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(string(encoded)), "effective") {
+			t.Errorf("depth %d: JSON prints the effective depth: %s", c.asked, encoded)
+		}
+	}
+}

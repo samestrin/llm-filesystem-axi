@@ -92,8 +92,11 @@ func TestExtractArchiveReplacementPreflightMessage(t *testing.T) {
 			if err.Error() != want {
 				t.Errorf("error = %q, want %q", err, want)
 			}
-			if !strings.Contains(usage.Hint, "--confirm") || strings.Contains(usage.Hint, "over MCP") {
-				t.Errorf("hint = %q, want the local --confirm remedy without sync's MCP clause", usage.Hint)
+			// An MCP caller has no --confirm flag, so the hint names the
+			// parameter as the other confirm gates do (epic 57 T1).
+			wantHint := "Replace them: re-run the same command with --confirm (over MCP, pass confirm: true)"
+			if usage.Hint != wantHint {
+				t.Errorf("hint = %q, want %q", usage.Hint, wantHint)
 			}
 			for i := 0; i < 7; i++ {
 				name := fmt.Sprintf("f%d.txt", i)
