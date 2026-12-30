@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // listedEntry is the part of a --full JSON listing these tests compare.
@@ -63,14 +64,17 @@ func TestListDirectoryNamesPipeSocketAndDevice(t *testing.T) {
 		t.Skip("no /dev/null:", err)
 	}
 	// A device node cannot be made without root, so the device is the real
-	// /dev/null, listed from /dev.
+	// /dev/null, listed from /dev. Other processes write to it, and on macOS
+	// that moves its modified time between two reads, so the listing is live:
+	// each time must be well formed, but not equal to the JSON listing's.
 	type listing struct {
 		args  []string
 		kinds map[string]string
+		live  bool
 	}
 	listings := []listing{
-		{[]string{"--path", dir}, map[string]string{"fifo": "pipe", "sock": "socket"}},
-		{[]string{"--path", "/dev", "--pattern", "null"}, map[string]string{"null": "device"}},
+		{[]string{"--path", dir}, map[string]string{"fifo": "pipe", "sock": "socket"}, false},
+		{[]string{"--path", "/dev", "--pattern", "null"}, map[string]string{"null": "device"}, true},
 	}
 
 	for _, l := range listings {
@@ -112,12 +116,32 @@ func TestListDirectoryNamesPipeSocketAndDevice(t *testing.T) {
 			if kind, special := l.kinds[e.Name]; special {
 				indicator = " [" + kind + "]"
 			}
-			wantLine := fmt.Sprintf("%s%s  %d  %s", e.Name, indicator, e.Size, e.Modified)
+			wantStart := fmt.Sprintf("%s%s  %d  ", e.Name, indicator, e.Size)
+			if l.live {
+				if !containsTimedLine(textRows, wantStart) {
+					t.Errorf("text: no line %q followed by a time in\n%s", wantStart, text)
+				}
+				continue
+			}
+			wantLine := wantStart + e.Modified
 			if !containsLine(textRows, wantLine) {
 				t.Errorf("text: no line %q in\n%s", wantLine, text)
 			}
 		}
 	}
+}
+
+// containsTimedLine reports whether a line is start followed by a modified time
+// and nothing else.
+func containsTimedLine(lines []string, start string) bool {
+	for _, l := range lines {
+		if rest, ok := strings.CutPrefix(l, start); ok {
+			if _, err := time.Parse(time.RFC3339, rest); err == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // quoteTOON quotes a name the way the TOON encoder does for the values these
