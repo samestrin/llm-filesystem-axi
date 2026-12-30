@@ -885,6 +885,9 @@ func createExtractedTempFile(target string) (io.WriteCloser, string, error) {
 // Tests inject an Lstat failure to prove that an unconfirmed recheck fails the
 // entry instead of proceeding to os.Create with an unknown destination state.
 var extractDestinationLstat = os.Lstat
+var linkExtractedTempFile = os.Link
+var renameExtractedTempFile = os.Rename
+var chmodExtractedTempFile = os.Chmod
 
 // writeEntry writes one regular file and counts it. Every error is the
 // entry's failure: mkdir, create, copy and close were each discarded once, and
