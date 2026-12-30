@@ -380,6 +380,7 @@ func editFileCmd() *cobra.Command {
 				Operation:   operation,
 				Line:        line,
 				Content:     content,
+				ContentSet:  cmd.Flags().Changed("content"),
 				AllowedDirs: GetAllowedDirs(),
 			})
 			if err != nil {

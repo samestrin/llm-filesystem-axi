@@ -116,6 +116,17 @@ func ReadFile(opts ReadFileOptions) (*ReadFileResult, error) {
 	if err := refuseNegative("--line-count", int64(opts.LineCount)); err != nil {
 		return nil, err
 	}
+	// The line window won and the offset was dropped without a word (epic 55 T2).
+	var lineFlags []string
+	if opts.LineStart > 0 {
+		lineFlags = append(lineFlags, "--line-start")
+	}
+	if opts.LineCount > 0 {
+		lineFlags = append(lineFlags, "--line-count")
+	}
+	if opts.StartOffset > 0 && len(lineFlags) > 0 {
+		return nil, usageErrorf("--start-offset cannot be combined with %s", strings.Join(lineFlags, " and "))
+	}
 
 	// Resolve symlinks and normalize path
 	path := opts.Path

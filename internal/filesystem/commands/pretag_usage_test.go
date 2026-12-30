@@ -77,6 +77,40 @@ func TestEditsRequireTheReplacement(t *testing.T) {
 	})
 }
 
+// Epic 55 T2: edit-file --operation delete took a --content and dropped it,
+// exit 0, so a caller who meant replace lost the line and was told it worked.
+// It is now exit 2 naming both flags. An explicit "" is refused too: on this
+// command it means an empty line, which is a replace. The file's bytes are the
+// assertion that matters; a path that does not exist gets the same refusal, so
+// the check runs before the path is touched.
+func TestEditFileDeleteRefusesContent(t *testing.T) {
+	const body = "one\ntwo\nthree\n"
+	for _, content := range []string{"ignored", ""} {
+		for _, format := range []string{"json", "toon", "text"} {
+			t.Run(format+" content "+string(jsonString(content)), func(t *testing.T) {
+				dir := t.TempDir()
+				f := filepath.Join(dir, "f.txt")
+				mustWrite(t, f, body)
+				absent := filepath.Join(dir, "absent")
+				for _, path := range []string{f, absent} {
+					stdout, stderr, code := runCLI(t, "--format", format, "edit-file", "--path", path, "--operation", "delete", "--line", "2", "--content", content)
+					out := stdout + stderr
+					if code != 2 {
+						t.Errorf("%s: exit %d, want 2\n%s", filepath.Base(path), code, out)
+					}
+					if want := "--content cannot be combined with --operation delete"; !strings.Contains(out, want) {
+						t.Errorf("%s: refusal does not say %q:\n%s", filepath.Base(path), want, out)
+					}
+				}
+				if got := readString(t, f); got != body {
+					t.Errorf("file changed to %q", got)
+				}
+				mustNotExist(t, absent)
+			})
+		}
+	}
+}
+
 // Malformed invocations that exited 1, the code for "the tool tried and
 // failed", which invites a retry of the same command (EST-8264 item 7).
 func TestMalformedInvocationsExit2(t *testing.T) {
