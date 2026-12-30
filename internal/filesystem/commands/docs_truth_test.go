@@ -984,14 +984,70 @@ func TestLineWindowCutGuardFlagsStaleClaims(t *testing.T) {
 	}
 }
 
+// selectorRefusalClaim is one selector-refusal statement a doc must carry:
+// the distinctive anchor phrase that pins it to this file, and the parts the
+// statement must contain inside the same paragraph. Scoping the parts to the
+// anchor's paragraph is what makes the guard real. Tokens like `--pattern`
+// or exit `2` appear all over these two docs, so the first version of this
+// guard checked them anywhere in the file and stayed green when the entire
+// statement was deleted — a guard reporting success over something it did
+// not check, the exact failure this repo's rules exist to prevent.
+type selectorRefusalClaim struct {
+	anchor string
+	parts  []string
+}
+
+var selectorRefusalClaims = map[string][]selectorRefusalClaim{
+	"../../../docs/llm-filesystem-commands.md": {
+		{anchor: "never both", parts: []string{"`read-file`", "byte window", "line window"}},
+		{anchor: "one selector per call", parts: []string{"`extract-lines`", "pattern"}},
+		{
+			anchor: "refuses the combinations that cannot work as usage errors",
+			parts: []string{
+				"`--pattern`", "`--lines`", "`--start`", "`--end`", "`--context`",
+				"exit `2`", "nothing read",
+			},
+		},
+		{
+			anchor: "the two cannot combine",
+			parts: []string{
+				"`--start-offset`", "`--line-start`",
+				"usage error", "exit `2`", "before the file is opened",
+			},
+		},
+		{
+			anchor: "--operation delete` refuses `--content`",
+			parts:  []string{"usage error", "exit `2`", "before the file is touched"},
+		},
+	},
+	"../../../integrations/cli/AGENTS.md": {
+		{anchor: "never both", parts: []string{"`read-file`", "byte window"}},
+		{anchor: "one selector per call", parts: []string{"`extract-lines`", "pattern"}},
+		{
+			anchor: "Selector flags that cannot combine are refused",
+			parts: []string{
+				"`--pattern`", "`--lines`", "`--start`", "`--end`", "`--context`",
+				"exit `2`", "before the file is opened",
+				"read-file --start-offset", "`--line-start`", "`--line-count`",
+			},
+		},
+		{
+			anchor: "--operation delete` refuses `--content`",
+			parts:  []string{"exit `2`", "before the file is touched"},
+		},
+	},
+}
+
 // selectorRefusalProblems guards epic 55 T3: both agent-facing docs must say
 // which selector flags cannot combine and are refused with exit 2 before the
 // file is opened. T1 and T2 made extract-lines, read-file and edit-file refuse
 // the combinations; the docs said the opposite — that `--lines` and
 // `--start`/`--end` "take precedence over `--pattern`" — which told an agent
 // the dropped filter had run. The stale phrasings are the ones the docs
-// carried before this change.
-func selectorRefusalProblems(body string) []string {
+// carried before this change. Each claim is checked inside the paragraph that
+// carries its anchor, so deleting or gutting the statement is flagged even
+// though its tokens appear elsewhere in the file.
+func selectorRefusalProblems(doc, body string) []string {
 	var out []string
 	for _, stale := range []string{
 		"take precedence over `--pattern`",
@@ -1001,14 +1057,22 @@ func selectorRefusalProblems(body string) []string {
 			out = append(out, "still says the dropped selector ran: "+stale)
 		}
 	}
-	flat := strings.Join(strings.Fields(body), " ")
-	for _, want := range []string{
-		"`--pattern`", "`--lines`", "`--start`", "`--end`",
-		"`--context`", "exit `2`", "before the file is opened",
-		"--start-offset", "--line-start", "--operation delete",
-	} {
-		if !strings.Contains(flat, want) {
-			out = append(out, "missing "+want+" from the selector-refusal statement")
+	paragraphs := strings.Split(body, "\n\n")
+	for _, claim := range selectorRefusalClaims[doc] {
+		found := false
+		for _, para := range paragraphs {
+			if !strings.Contains(para, claim.anchor) {
+				continue
+			}
+			found = true
+			for _, part := range claim.parts {
+				if !strings.Contains(para, part) {
+					out = append(out, "the selector-refusal statement (\""+claim.anchor+"\") is missing "+part)
+				}
+			}
+		}
+		if !found {
+			out = append(out, "no paragraph carries the selector-refusal statement (looking for: "+claim.anchor+")")
 		}
 	}
 	return out
@@ -1020,35 +1084,56 @@ func selectorRefusalProblems(body string) []string {
 // two selectors would believe the loser ran — the exact silent drop epic 55
 // removed.
 func TestDocsStateTheSelectorRefusals(t *testing.T) {
-	for _, doc := range []string{
-		"../../../docs/llm-filesystem-commands.md",
-		"../../../integrations/cli/AGENTS.md",
-	} {
+	for doc := range selectorRefusalClaims {
 		body, err := os.ReadFile(doc)
 		if err != nil {
 			t.Fatalf("reading %s: %v", doc, err)
 		}
-		for _, msg := range selectorRefusalProblems(string(body)) {
+		for _, msg := range selectorRefusalProblems(doc, string(body)) {
 			t.Errorf("%s: %s", doc, msg)
 		}
 	}
 }
 
 // Proves the epic 55 guard can fail: the pre-epic-55 wording — the precedence
-// claim — must be flagged, a doc that never mentions the refusal must be
-// flagged for every missing part, and the full statements must pass.
+// claim — must be flagged, and the deletion path that the first version of
+// the guard missed: a statement paragraph removed entirely (not replaced by
+// the stale wording) must be flagged, for every claim in both docs. The real
+// docs must pass first, so the deletions are proven against known-good input.
 func TestSelectorRefusalGuardFlagsStaleClaims(t *testing.T) {
 	stale := "It is for a pattern that was actually searched: `--lines` and `--start`/`--end` take precedence over `--pattern` and add no note."
-	// The stale sentence already names `--pattern`, `--lines`, `--start` and
-	// `--end`, so it misses six of the nine parts plus the stale claim itself.
-	if p := selectorRefusalProblems(stale); len(p) != 7 {
-		t.Errorf("the pre-epic-55 sentence produced %v, want the stale claim plus the six missing parts", p)
+	for doc := range selectorRefusalClaims {
+		if p := selectorRefusalProblems(doc, stale); len(p) == 0 {
+			t.Errorf("%s: the pre-epic-55 sentence was not flagged", doc)
+		}
 	}
-	if p := selectorRefusalProblems("`extract-lines` makes two malformed invocations usage errors."); len(p) == 0 {
+	if p := selectorRefusalProblems("../../../docs/llm-filesystem-commands.md", "`extract-lines` makes two malformed invocations usage errors."); len(p) == 0 {
 		t.Error("the two-malformed-invocations sentence was not flagged")
 	}
-	fullDoc := "A byte window and a line window cannot combine: `read-file --start-offset` with `--line-start` or `--line-count` is refused, exit `2`, before the file is opened. `extract-lines` takes one of `--pattern`, `--lines` or `--start`/`--end`, needs `--end` with `--start`, `--start` with `--end`, and `--context` only with `--pattern`; `edit-file --operation delete` refuses `--content`."
-	if p := selectorRefusalProblems(fullDoc); len(p) != 0 {
-		t.Errorf("the full statement was flagged: %v", p)
+	for doc, claims := range selectorRefusalClaims {
+		body, err := os.ReadFile(doc)
+		if err != nil {
+			t.Fatalf("reading %s: %v", doc, err)
+		}
+		if p := selectorRefusalProblems(doc, string(body)); len(p) != 0 {
+			t.Fatalf("%s: the real doc was flagged: %v", doc, p)
+		}
+		for _, claim := range claims {
+			var kept []string
+			removed := false
+			for _, para := range strings.Split(string(body), "\n\n") {
+				if strings.Contains(para, claim.anchor) {
+					removed = true
+					continue
+				}
+				kept = append(kept, para)
+			}
+			if !removed {
+				t.Fatalf("%s: no paragraph carries the anchor %q", doc, claim.anchor)
+			}
+			if p := selectorRefusalProblems(doc, strings.Join(kept, "\n\n")); len(p) == 0 {
+				t.Errorf("%s: deleting the statement %q left the guard green", doc, claim.anchor)
+			}
+		}
 	}
 }
