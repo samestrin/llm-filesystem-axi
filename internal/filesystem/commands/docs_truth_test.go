@@ -118,11 +118,12 @@ func overwriteGateProblems(body string) []string {
 
 // Defends T5's behaviour in the docs an agent actually reads: the reference
 // doc, the routing guide and the on-demand skill all said only "deletes need
-// --confirm" while the code already refused an unconfirmed overwrite.
+// --confirm" while the code already refused an unconfirmed overwrite. The
+// routing guide states the gate in several places, so
+// TestAgentsDocStatesTheGateInEachLocation checks each of those alone.
 func TestDocsStateTheMoveCopyOverwriteGate(t *testing.T) {
 	for _, doc := range []string{
 		"../../../docs/llm-filesystem-commands.md",
-		"../../../integrations/cli/AGENTS.md",
 		"../../../integrations/claude-code/skill/SKILL.md",
 	} {
 		body, err := os.ReadFile(doc)
@@ -140,10 +141,26 @@ func TestDocsStateTheMoveCopyOverwriteGate(t *testing.T) {
 // in one and the sync-directories gate in the next is not the claim.
 var extractGate = regexp.MustCompile(`extract-archive[^.;]*would replace a file`)
 
+// gateNegation matches wording that turns a --confirm gate into its opposite.
+// Test it only on a gate claim, never on a whole doc: the docs correctly say
+// "refuse to run without --confirm" elsewhere.
+var gateNegation = regexp.MustCompile(`(?i)(?:\bnot|n['’]t|\bnever|\bno longer) (?:\w+ )?(?:need|require)|\b(?:needs?|requires?) no\b|\bwithout --confirm`)
+
+// plainProse returns text without its line wrapping, backticks and bold marks.
+func plainProse(text string) string {
+	return strings.NewReplacer("`", "", "**", "").Replace(strings.Join(strings.Fields(text), " "))
+}
+
 // statesExtractGate reports whether body says so, whatever its line wrapping
-// and backticks.
+// and backticks. One negated claim fails it, even beside a correct one.
 func statesExtractGate(body string) bool {
-	return extractGate.MatchString(strings.ReplaceAll(strings.Join(strings.Fields(body), " "), "`", ""))
+	claims := extractGate.FindAllString(plainProse(body), -1)
+	for _, claim := range claims {
+		if gateNegation.MatchString(claim) {
+			return false
+		}
+	}
+	return len(claims) > 0
 }
 
 // Defends epic 50's gate in every list of gated commands. extract-archive once
@@ -172,7 +189,7 @@ func TestDocsStateTheExtractOverwriteGate(t *testing.T) {
 		"README.md, the known gaps":                                     strings.Join(readmeGapBullets(readme), "\n"),
 		"docs/axi-catalog-entry.yaml, the exception":                    strings.Join(catalogExceptionItems(read("../../../docs/axi-catalog-entry.yaml")), "\n"),
 		"docs/llm-filesystem-commands.md":                               read("../../../docs/llm-filesystem-commands.md"),
-		"integrations/cli/AGENTS.md":                                    read("../../../integrations/cli/AGENTS.md"),
+		"integrations/cli/AGENTS.md, the --confirm paragraph":           agentsGateParagraph(read("../../../integrations/cli/AGENTS.md")),
 		"integrations/claude-code/skill/SKILL.md":                       read("../../../integrations/claude-code/skill/SKILL.md"),
 	} {
 		if !statesExtractGate(body) {
@@ -188,9 +205,219 @@ func TestExtractGateGuardFlagsMissingStatement(t *testing.T) {
 	if statesExtractGate(stale) {
 		t.Error("a list that gates only sync-directories passed the extract gate guard")
 	}
+	for _, negated := range []string{
+		"`extract-archive` does not need `--confirm` when it would replace a file.",
+		"`extract-archive` doesn't require `--confirm` when it would replace a file.",
+		"`extract-archive` needs no `--confirm` when it would replace a file.",
+		"`extract-archive` runs without `--confirm` when it would replace a file.",
+		"`extract-archive` needs `--confirm` when it would replace a file. `extract-archive` does not need `--confirm` when it would replace a file.",
+	} {
+		if statesExtractGate(negated) {
+			t.Errorf("a negated extract gate passed the guard: %s", negated)
+		}
+	}
+	// A negation outside the matched claim is about something else.
+	elsewhere := "Deletes refuse to run without `--confirm`. `extract-archive` needs `--confirm` when it would replace a file."
+	if !statesExtractGate(elsewhere) {
+		t.Error("a correct 'without --confirm' in another sentence flagged the extract gate statement")
+	}
 	full := "`extract-archive` needs `--confirm` when it\nwould replace a file."
 	if !statesExtractGate(full) {
 		t.Error("the full extract gate statement was flagged")
+	}
+}
+
+// agentsGatedRows are the integrations/cli/AGENTS.md command-table rows that
+// state a --confirm gate.
+var agentsGatedRows = []string{"copy-file", "move-file", "delete-file", "extract-archive"}
+
+// agentsRowGate is how a table row states its gate.
+var agentsRowGate = regexp.MustCompile(`\b(?:needs|requires) --confirm`)
+
+// agentsRowGateProblems returns one message per way the table row for command
+// fails to state its gate. It reads that row only: the same words elsewhere in
+// the file must not hide a row that lost them.
+func agentsRowGateProblems(body, command string) []string {
+	row := ""
+	for _, l := range strings.Split(body, "\n") {
+		if strings.HasPrefix(l, "| `"+command+"` |") {
+			row = plainProse(l)
+			break
+		}
+	}
+	if row == "" {
+		return []string{"no table row for " + command}
+	}
+	var out []string
+	if !agentsRowGate.MatchString(row) {
+		out = append(out, "the "+command+" row does not say it needs or requires --confirm: "+row)
+	}
+	if gateNegation.MatchString(row) {
+		out = append(out, "the "+command+" row negates its --confirm gate: "+row)
+	}
+	return out
+}
+
+// agentsGateAnchor opens the paragraph that lists every gated command.
+const agentsGateAnchor = "**Destructive operations"
+
+// agentsGateParagraph returns that paragraph of integrations/cli/AGENTS.md, or
+// "" when there is none.
+func agentsGateParagraph(body string) string {
+	for _, l := range strings.Split(body, "\n") {
+		if strings.HasPrefix(l, agentsGateAnchor) {
+			return l
+		}
+	}
+	return ""
+}
+
+// agentsParagraphGateProblems returns one message per part of the gate
+// missing from, or negated in, the "Destructive operations need --confirm"
+// paragraph. Only the sentences that say need or require are gate claims; the
+// rest of the paragraph uses "never" and "nothing" correctly.
+func agentsParagraphGateProblems(body string) []string {
+	paragraph := agentsGateParagraph(body)
+	if paragraph == "" {
+		return []string{"no paragraph starts with " + agentsGateAnchor}
+	}
+	var claims []string
+	for _, sentence := range strings.Split(plainProse(paragraph), ". ") {
+		if strings.Contains(sentence, "need") || strings.Contains(sentence, "require") {
+			claims = append(claims, sentence)
+		}
+	}
+	var out []string
+	for _, want := range []string{
+		"Destructive operations need --confirm",
+		"delete-file requires it",
+		"so do move-file and copy-file when the destination already exists",
+		"compress-files when --output already exists",
+		"sync-directories and extract-archive when either would replace a file",
+		"any batch-file-operations entry that destroys something",
+	} {
+		if !strings.Contains(strings.Join(claims, ". "), want) {
+			out = append(out, "the destructive-operations paragraph is missing: "+want)
+		}
+	}
+	for _, claim := range claims {
+		if gateNegation.MatchString(claim) {
+			out = append(out, "the destructive-operations paragraph negates its --confirm gate: "+claim)
+		}
+	}
+	return out
+}
+
+// Defends each place integrations/cli/AGENTS.md states the --confirm gate on
+// its own. The guards once read the whole file, so a gate deleted from a table
+// row stayed green because the paragraph still had it, and an agent that reads
+// only the table was told a replacing copy is safe.
+func TestAgentsDocStatesTheGateInEachLocation(t *testing.T) {
+	body, err := os.ReadFile("../../../integrations/cli/AGENTS.md")
+	if err != nil {
+		t.Fatalf("reading integrations/cli/AGENTS.md: %v", err)
+	}
+	for _, command := range agentsGatedRows {
+		for _, msg := range agentsRowGateProblems(string(body), command) {
+			t.Error("integrations/cli/AGENTS.md: " + msg)
+		}
+	}
+	for _, msg := range agentsParagraphGateProblems(string(body)) {
+		t.Error("integrations/cli/AGENTS.md: " + msg)
+	}
+}
+
+// Proves the per-location guards can fail: each edit deletes or negates the
+// gate in one location of the real doc, and must turn that location's guard
+// red while every other location stays green. A guard that reads past its own
+// location fails one half or the other.
+func TestAgentsGateGuardsFlagEachSabotagedLocation(t *testing.T) {
+	raw, err := os.ReadFile("../../../integrations/cli/AGENTS.md")
+	if err != nil {
+		t.Fatalf("reading integrations/cli/AGENTS.md: %v", err)
+	}
+	doc := string(raw)
+	const (
+		paragraph  = "paragraph"
+		copyRow    = "| `copy-file` | Copy a file or directory; replacing an existing destination needs `--confirm` |\n"
+		moveRow    = "| `move-file` | Move or rename; replacing an existing destination needs `--confirm` |\n"
+		deleteRow  = "| `delete-file` | Delete — requires `--confirm` |\n"
+		extractRow = "| `extract-archive` | Extract a zip or tar.gz; replacing an existing file needs `--confirm` |\n"
+		heading    = "**Destructive operations need `--confirm`.**"
+	)
+	type edit struct{ location, old, new string }
+	edits := []edit{
+		{paragraph, heading, "**Destructive operations do not need `--confirm`.**"},
+		{paragraph, heading, "**Destructive operations need no `--confirm`.**"},
+		{paragraph, heading, "**Destructive operations run without `--confirm`.**"},
+		{paragraph, heading, "**Destructive operations.**"},
+		{paragraph, heading, ""},
+		{paragraph, "`delete-file` requires it", "`delete-file` does not require it"},
+		{paragraph, "`delete-file` requires it", "`delete-file` doesn't require it"},
+		{paragraph, "`delete-file` requires it, and so do", "So do"},
+		{paragraph, "so do `move-file` and `copy-file` when", "so does `move-file` when"},
+		{paragraph, "`compress-files` when `--output` already exists, ", ""},
+		{paragraph, "`sync-directories` and `extract-archive` when either", "`sync-directories` when it"},
+		{paragraph, ", and any `batch-file-operations` entry that destroys something", ""},
+		{paragraph, "Without it nothing is touched", "`extract-archive` does not need it. Without it nothing is touched"},
+	}
+	for _, row := range []struct{ command, text, gate string }{
+		{"copy-file", copyRow, "needs `--confirm`"},
+		{"move-file", moveRow, "needs `--confirm`"},
+		{"delete-file", deleteRow, "requires `--confirm`"},
+		{"extract-archive", extractRow, "needs `--confirm`"},
+	} {
+		edits = append(edits, edit{row.command, row.text, ""})
+		for _, gate := range []string{
+			"",
+			"see `--confirm`",
+			"does not need `--confirm`",
+			"does not require `--confirm`",
+			"needs no `--confirm`",
+			"never needs `--confirm`",
+			"works without `--confirm`",
+			row.gate + ", or run it without `--confirm`",
+		} {
+			edits = append(edits, edit{row.command, row.text, strings.Replace(row.text, row.gate, gate, 1)})
+		}
+	}
+	for _, e := range edits {
+		if n := strings.Count(doc, e.old); n != 1 {
+			t.Fatalf("the doc carries %q %d times, want 1; update this test's edits", e.old, n)
+		}
+		sabotaged := strings.Replace(doc, e.old, e.new, 1)
+		problems := map[string][]string{paragraph: agentsParagraphGateProblems(sabotaged)}
+		for _, command := range agentsGatedRows {
+			problems[command] = agentsRowGateProblems(sabotaged, command)
+		}
+		for location, p := range problems {
+			if location == e.location && len(p) == 0 {
+				t.Errorf("%s: replacing %q with %q left its guard green", location, e.old, e.new)
+			}
+			if location != e.location && len(p) != 0 {
+				t.Errorf("%s: an edit to %s was flagged here: %v", location, e.location, p)
+			}
+		}
+	}
+
+	// Correct uses of the negation words must stay green, in the paragraph's
+	// other sentences and elsewhere in the file.
+	for _, ok := range []edit{
+		{"", "Without it nothing is touched", "Without `--confirm` nothing is touched"},
+		{"", "**Moving and deleting**", "Deletes refuse to run without `--confirm`; a new path does not need it.\n\n**Moving and deleting**"},
+		{"", "Delete — requires `--confirm`", "Delete a path; needs `--confirm`"},
+	} {
+		if n := strings.Count(doc, ok.old); n != 1 {
+			t.Fatalf("the doc carries %q %d times, want 1; update this test's edits", ok.old, n)
+		}
+		reworded := strings.Replace(doc, ok.old, ok.new, 1)
+		p := agentsParagraphGateProblems(reworded)
+		for _, command := range agentsGatedRows {
+			p = append(p, agentsRowGateProblems(reworded, command)...)
+		}
+		if len(p) != 0 {
+			t.Errorf("replacing %q with the correct %q was flagged: %v", ok.old, ok.new, p)
+		}
 	}
 }
 
