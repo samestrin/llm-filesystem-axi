@@ -778,7 +778,11 @@ const depthCutMarkerAnchor = "a directory at `--depth` is not read by design so 
 
 // depthCutMarkerProblems returns one message per part of the epic 52
 // depth-cut statement missing from the line that carries the anchor, and one
-// message if no line does.
+// message if no line does. Epic 57 T2 pinned both help-line templates the
+// command prints — plural and singular — because the guard only asked for
+// "raise --depth" while epic 57 T1 made the hint agree with its count, and
+// the docs kept quoting the always-plural line: an agent matching its
+// output against the docs found a hint the docs never mentioned.
 func depthCutMarkerProblems(body string) []string {
 	line := ""
 	for _, l := range strings.Split(body, "\n") {
@@ -792,7 +796,9 @@ func depthCutMarkerProblems(body string) []string {
 	}
 	var out []string
 	for _, want := range []string{
-		"`truncated: true`", "`depth_limited`", "raise --depth",
+		"`truncated: true`", "`depth_limited`",
+		"`N directories at --depth D were not expanded: raise --depth`",
+		"`1 directory at --depth D was not expanded: raise --depth`",
 		"is not marked", "not counted in `depth_limited`", "carries no marker",
 	} {
 		if !strings.Contains(line, want) {
@@ -804,11 +810,13 @@ func depthCutMarkerProblems(body string) []string {
 
 // Defends epic 52 T3: both agent-facing docs say a directory the depth limit
 // cut is marked with `truncated: true`, counted in `depth_limited`, hinted
-// with the raise-`--depth` line, that an empty or fully filtered boundary
-// directory is not marked, that an unreadable one goes to `skipped` and is
-// not counted in `depth_limited`, and that a tree no limit cut carries no
-// marker. Without the guard the sentence could rot back to "not read by
-// design", full stop, and a cut directory would again read as an empty one.
+// with the exact raise-`--depth` lines the command prints — plural and
+// singular, pinned by epic 57 T2 after the hint started agreeing with its
+// count — that an empty or fully filtered boundary directory is not marked,
+// that an unreadable one goes to `skipped` and is not counted in
+// `depth_limited`, and that a tree no limit cut carries no marker. Without
+// the guard the sentence could rot back to "not read by design", full stop,
+// and a cut directory would again read as an empty one.
 func TestDocsStateTheDepthCutMarker(t *testing.T) {
 	for _, path := range []string{
 		"../../../docs/llm-filesystem-commands.md",
@@ -883,10 +891,10 @@ func TestDocsStateTheFindLargeFilesCap(t *testing.T) {
 // must pass.
 func TestDepthCutAndLargeFilesCapGuardsFlagStaleClaims(t *testing.T) {
 	staleTree := "a symlink is a leaf, not a skip, and a directory at `--depth` is not read by design so it is not a skip. An unreadable root is an error."
-	if p := depthCutMarkerProblems(staleTree); len(p) != 6 {
-		t.Errorf("the pre-epic-52 depth sentence produced %v, want the six missing findings", p)
+	if p := depthCutMarkerProblems(staleTree); len(p) != 7 {
+		t.Errorf("the pre-epic-52 depth sentence produced %v, want the seven missing findings", p)
 	}
-	fullTree := "a directory at `--depth` is not read by design so it is not a skip, but it is marked: a directory the depth limit cut carries `truncated: true`, counted in `depth_limited`, with the hint `N directories at --depth D were not expanded: raise --depth`; an empty or fully filtered directory is not marked, an unreadable one is not counted in `depth_limited`, and a tree no limit cut carries no marker."
+	fullTree := "a directory at `--depth` is not read by design so it is not a skip, but it is marked: a directory the depth limit cut carries `truncated: true`, counted in `depth_limited`, with the hints `N directories at --depth D were not expanded: raise --depth` or, for one cut directory, `1 directory at --depth D was not expanded: raise --depth`; an empty or fully filtered directory is not marked, an unreadable one is not counted in `depth_limited`, and a tree no limit cut carries no marker."
 	if p := depthCutMarkerProblems(fullTree); len(p) != 0 {
 		t.Errorf("the full depth statement was flagged: %v", p)
 	}
