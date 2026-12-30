@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // DiskUsageOptions contains input parameters for GetDiskUsage
@@ -889,6 +890,34 @@ var linkExtractedTempFile = os.Link
 var renameExtractedTempFile = os.Rename
 var chmodExtractedTempFile = os.Chmod
 
+func extractHardLinkUnsupported(err error) bool {
+	return errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.EPERM)
+}
+
+func installUnconfirmedExtractedFile(tmpName, path string) error {
+	err := linkExtractedTempFile(tmpName, path)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("destination %s already exists; replacing it requires --confirm", path)
+	}
+	if !extractHardLinkUnsupported(err) {
+		return err
+	}
+
+	// Some filesystems cannot hard-link. The immediate recheck is the
+	// pre-existing race mitigation; rename alone would replace a late file.
+	_, statErr := extractDestinationLstat(path)
+	if statErr == nil {
+		return fmt.Errorf("destination %s already exists; replacing it requires --confirm", path)
+	}
+	if !os.IsNotExist(statErr) {
+		return fmt.Errorf("cannot recheck destination %s: %w", path, statErr)
+	}
+	return renameExtractedTempFile(tmpName, path)
+}
+
 // writeEntry writes one regular file and counts it. Every error is the
 // entry's failure: mkdir, create, copy and close were each discarded once, and
 // a dropped Close error is how a write that never reached the disk got counted.
@@ -902,8 +931,8 @@ var chmodExtractedTempFile = os.Chmod
 // The entry is complete in a beside-the-target temp file before it is moved
 // into place. Without confirmation, os.Link installs it exclusively: a target
 // that appeared after the scan wins, and this entry fails instead of replacing
-// it. Filesystems without hard links fail that entry; there is no rename
-// fallback because rename would reopen the replacement race.
+// it. Filesystems without hard links use an immediate Lstat recheck before
+// rename, the narrower race window the previous implementation used.
 func writeEntry(path, entry, realDest string, r io.Reader, tally *extractTally) {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		tally.fail(entry, err)
@@ -922,13 +951,9 @@ func writeEntry(path, entry, realDest string, r io.Reader, tally *extractTally) 
 	}
 	if existed && !prior.Mode().IsRegular() {
 		if prior.IsDir() {
-			// Keep the per-entry os.Create failure a directory had before the
-			// replacement gate; --confirm has never made this target writable.
-			file, err := os.Create(path)
-			if err == nil {
-				_ = file.Close()
-				err = fmt.Errorf("open %s: not a regular file", path)
-			}
+			// The confirmed case keeps its os.Create failure. The unconfirmed
+			// case uses it too: --confirm cannot make a directory writable.
+			_, err := os.Create(path)
 			tally.fail(entry, err)
 		} else {
 			tally.fail(entry, fmt.Errorf("open %s: not a regular file", path))
@@ -979,16 +1004,18 @@ func writeEntry(path, entry, realDest string, r io.Reader, tally *extractTally) 
 		return
 	}
 
-	if !tally.confirm {
-		if err := os.Link(tmpName, path); err != nil {
-			if errors.Is(err, fs.ErrExist) {
-				tally.fail(entry, fmt.Errorf("destination %s already exists; replacing it requires --confirm", path))
-			} else {
-				tally.fail(entry, err)
-			}
+	if existed {
+		if err := chmodExtractedTempFile(tmpName, prior.Mode().Perm()); err != nil {
+			tally.fail(entry, fmt.Errorf("chmod: %w", err))
 			return
 		}
-	} else if err := os.Rename(tmpName, path); err != nil {
+	}
+	if !tally.confirm {
+		if err := installUnconfirmedExtractedFile(tmpName, path); err != nil {
+			tally.fail(entry, err)
+			return
+		}
+	} else if err := renameExtractedTempFile(tmpName, path); err != nil {
 		tally.fail(entry, err)
 		return
 	}
