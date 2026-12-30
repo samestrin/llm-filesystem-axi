@@ -14,18 +14,80 @@ import (
 // Epic 48 fix F1: every recursive delete walked the tree first, and the walk
 // deduplicated each path by scanning the list built so far. A flat directory
 // of 50,000 files took about 7s of comparisons before anything was deleted
-// (about 28s under -race), on the path every clean delete takes. The bound is
-// several times the linear cost and well under the quadratic one.
+// (about 28s under -race), on the path every clean delete takes.
+//
+// The limit is a growth rate, not a number of seconds: removing the files took
+// 4s by itself on a macOS runner, so a fixed bound failed there at random.
+// Fifty times the files cost about 50 times as much of our own time; with the
+// list scan they cost over 2,000 times as much. The limit sits between the
+// two, and since a stall on a busy machine can inflate one measurement, only a
+// rate over the limit in every attempt is a failure.
 func TestDeleteFileRecursiveOverLargeTreeFinishesInLinearTime(t *testing.T) {
-	const files = 50000
+	const (
+		files    = 50000
+		growth   = 50
+		maxRatio = 10 * growth
+		attempts = 3
+	)
+	for attempt := 1; ; attempt++ {
+		small := timeRecursiveDelete(t, files/growth)
+		large := timeRecursiveDelete(t, files)
+		ratio := float64(large) / float64(small)
+		t.Logf("attempt %d: %d files in %v, %d files in %v: ratio %.1f", attempt, files/growth, small, files, large, ratio)
+		if ratio <= maxRatio {
+			return
+		}
+		if attempt == attempts {
+			t.Fatalf("%d times the files took %.1f times as long in %d attempts, want at most %d", growth, ratio, attempts, maxRatio)
+		}
+	}
+}
+
+// timeRecursiveDelete deletes a real flat directory of n files and returns the
+// time DeleteFile spent outside the disk calls, which vary by machine and
+// would hide the cost of its own bookkeeping. The walk is read in full first
+// and then replayed, so the callback is timed and the reads are not.
+func timeRecursiveDelete(t *testing.T, n int) time.Duration {
+	t.Helper()
 	root := filepath.Join(t.TempDir(), "big")
 	if err := os.Mkdir(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < files; i++ {
+	for i := 0; i < n; i++ {
 		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("f%06d", i)), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	type visit struct {
+		path  string
+		entry fs.DirEntry
+		err   error
+	}
+	var disk time.Duration
+	visited := 0
+	originalWalkDir, originalRemoveAll := walkDir, removeAll
+	defer func() { walkDir, removeAll = originalWalkDir, originalRemoveAll }()
+	walkDir = func(root string, fn fs.WalkDirFunc) error {
+		start := time.Now()
+		var visits []visit
+		err := originalWalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			visits = append(visits, visit{path, entry, err})
+			return nil
+		})
+		disk += time.Since(start)
+		visited += len(visits)
+		for _, v := range visits {
+			if err := fn(v.path, v.entry, v.err); err != nil {
+				t.Errorf("walk callback returned %v, which the replay cannot honor", err)
+			}
+		}
+		return err
+	}
+	removeAll = func(path string) error {
+		start := time.Now()
+		defer func() { disk += time.Since(start) }()
+		return originalRemoveAll(path)
 	}
 
 	start := time.Now()
@@ -40,10 +102,11 @@ func TestDeleteFileRecursiveOverLargeTreeFinishesInLinearTime(t *testing.T) {
 	if _, err := os.Lstat(root); !os.IsNotExist(err) {
 		t.Fatalf("deleted root still exists or cannot be checked: %v", err)
 	}
-	t.Logf("deleted %d files in %v", files, elapsed)
-	if bound := 4 * time.Second; elapsed > bound {
-		t.Errorf("deleting %d files took %v, want under %v", files, elapsed, bound)
+	// Without the walk there is nothing to time, and the ratio means nothing.
+	if visited != n+1 {
+		t.Fatalf("the delete walked %d paths, want the root and %d files", visited, n)
 	}
+	return elapsed - disk
 }
 
 // Epic 48 fix F1: a failed delete over a large tree must build its report in
