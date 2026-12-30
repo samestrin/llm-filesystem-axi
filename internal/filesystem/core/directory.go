@@ -309,7 +309,7 @@ func GetDirectoryTree(opts GetDirectoryTreeOptions) (*GetDirectoryTreeResult, er
 
 	maxDepth := opts.MaxDepth
 	if maxDepth == 0 {
-		maxDepth = 5
+		maxDepth = DefaultTreeDepth
 	}
 
 	var totalDirs, totalFiles, depthLimited int
@@ -327,13 +327,14 @@ func GetDirectoryTree(opts GetDirectoryTreeOptions) (*GetDirectoryTreeResult, er
 	root.Path = "."
 
 	return &GetDirectoryTreeResult{
-		BasePath:     normalizedPath,
-		Tree:         root,
-		TotalDirs:    totalDirs,
-		TotalFiles:   totalFiles,
-		TotalSize:    totalSize,
-		DepthLimited: depthLimited,
-		Skipped:      skipped.report(),
+		BasePath:       normalizedPath,
+		Tree:           root,
+		TotalDirs:      totalDirs,
+		TotalFiles:     totalFiles,
+		TotalSize:      totalSize,
+		DepthLimited:   depthLimited,
+		EffectiveDepth: maxDepth,
+		Skipped:        skipped.report(),
 	}, nil
 }
 

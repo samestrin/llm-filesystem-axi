@@ -682,7 +682,7 @@ func ExtractArchive(opts ExtractArchiveOptions) (*ExtractResult, error) {
 			return nil, &UsageError{
 				msg: fmt.Sprintf("extract would replace %d existing file(s) in the destination (%s), which requires --confirm",
 					n, strings.Join(sample, ", ")),
-				Hint: "Replace them: re-run the same command with --confirm",
+				Hint: "Replace them: re-run the same command with --confirm (over MCP, pass confirm: true)",
 			}
 		}
 	}

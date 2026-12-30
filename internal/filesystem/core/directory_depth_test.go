@@ -321,8 +321,15 @@ func TestGetDirectoryTreeReportsTheEffectiveDepth(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(strings.ToLower(string(encoded)), "effective") {
-			t.Errorf("depth %d: JSON prints the effective depth: %s", c.asked, encoded)
+		// Keys, not substrings: the temp path carries this test's name.
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(encoded, &fields); err != nil {
+			t.Fatal(err)
+		}
+		for key := range fields {
+			if strings.Contains(strings.ToLower(key), "effective") {
+				t.Errorf("depth %d: JSON prints the effective depth as %q: %s", c.asked, key, encoded)
+			}
 		}
 	}
 }

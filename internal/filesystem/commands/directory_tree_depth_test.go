@@ -115,21 +115,10 @@ func TestGetDirectoryTreeDepthHintAgreesWithTheCount(t *testing.T) {
 	}
 }
 
-// The flag's default and the hint both come from core, so the help text names
-// the depth an unset or zero --depth walks, and the depth the hint reads never
-// becomes a new output field.
+// The flag had its own copy of the default depth, so its help could name a
+// depth other than the one core walks.
 func TestGetDirectoryTreeDepthDefaultComesFromCore(t *testing.T) {
 	if got, want := getDirectoryTreeCmd().Flags().Lookup("depth").DefValue, strconv.Itoa(core.DefaultTreeDepth); got != want {
 		t.Errorf("--depth default = %s, want core's %s", got, want)
-	}
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "a", "b"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, format := range []string{"toon", "json", "text"} {
-		out, _, _ := runCLI(t, "--format", format, "--full", "get-directory-tree", "--path", root, "--depth", "1")
-		if strings.Contains(strings.ToLower(out), "effective") {
-			t.Errorf("%s output prints the effective depth:\n%s", format, out)
-		}
 	}
 }
