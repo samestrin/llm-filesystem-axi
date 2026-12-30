@@ -138,11 +138,12 @@ func getDirectoryTreeCmd() *cobra.Command {
 					// walk could not read leads, as it does for the searches.
 					steps := skippedHint(result.Skipped)
 					if result.DepthLimited > 0 {
-						depth := maxDepth
-						if depth == 0 {
-							depth = 5
+						noun, verb := "directories", "were"
+						if result.DepthLimited == 1 {
+							noun, verb = "directory", "was"
 						}
-						steps = append(steps, fmt.Sprintf("%d directories at --depth %d were not expanded: raise --depth", result.DepthLimited, depth))
+						steps = append(steps, fmt.Sprintf("%d %s at --depth %d %s not expanded: raise --depth",
+							result.DepthLimited, noun, result.EffectiveDepth, verb))
 					}
 					return append(steps, "Add --full for all fields (path, mode, timestamps, ...).")
 				},
@@ -158,7 +159,7 @@ func getDirectoryTreeCmd() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&path, "path", "", "Root directory path (required)")
-	cmd.Flags().IntVar(&maxDepth, "depth", 5, "Maximum depth to traverse")
+	cmd.Flags().IntVar(&maxDepth, "depth", core.DefaultTreeDepth, "Maximum depth to traverse")
 	cmd.Flags().BoolVar(&showHidden, "show-hidden", false, "Show hidden files")
 	cmd.Flags().BoolVar(&includeFiles, "include-files", false, "Include files in tree")
 	cmd.Flags().StringVar(&pattern, "pattern", "", "File pattern filter")

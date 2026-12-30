@@ -10,6 +10,9 @@ import (
 
 const extractReplacementMessage = "extract would replace 1 existing file(s) in the destination (nested/a.txt), which requires --confirm"
 
+// An MCP caller has no --confirm flag, so the hint must name the parameter too.
+const extractReplacementHint = "Replace them: re-run the same command with --confirm (over MCP, pass confirm: true)"
+
 // extract-archive truncated an existing destination before reporting it as
 // overwritten. Refusing before any entry is written protects both that file and
 // its siblings; each output format must carry the same count and relative path.
@@ -47,15 +50,15 @@ func TestExtractArchiveExistingFilesNeedConfirm(t *testing.T) {
 					if doc.Message != extractReplacementMessage {
 						t.Errorf("message = %q, want %q", doc.Message, extractReplacementMessage)
 					}
-					if len(doc.NextSteps) != 1 || !strings.Contains(doc.NextSteps[0], "--confirm") || strings.Contains(doc.NextSteps[0], "over MCP") {
-						t.Errorf("next_steps = %q, want only the local --confirm remedy", doc.NextSteps)
+					if len(doc.NextSteps) != 1 || doc.NextSteps[0] != extractReplacementHint {
+						t.Errorf("next_steps = %q, want only %q", doc.NextSteps, extractReplacementHint)
 					}
 				default:
 					if !strings.Contains(out, extractReplacementMessage) {
 						t.Errorf("%s output lacks the count and relative path:\n%s", outputFmt, out)
 					}
-					if !strings.Contains(out, "--confirm") || strings.Contains(out, "over MCP") {
-						t.Errorf("%s output has the wrong recovery hint:\n%s", outputFmt, out)
+					if !strings.Contains(out, extractReplacementHint) {
+						t.Errorf("%s output lacks the hint %q:\n%s", outputFmt, extractReplacementHint, out)
 					}
 				}
 				if got := readString(t, filepath.Join(dest, "nested", "a.txt")); got != "old" {
