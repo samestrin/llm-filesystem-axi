@@ -952,7 +952,8 @@ func TestExtractArchiveReportsACloseFailure(t *testing.T) {
 
 	for _, f := range archiveFormats {
 		t.Run(f.name, func(t *testing.T) {
-			res := extract(t, f.build(t, []archiveEntry{{name: "a.txt", body: "a"}}), t.TempDir())
+			dest := t.TempDir()
+			res := extract(t, f.build(t, []archiveEntry{{name: "a.txt", body: "a"}}), dest)
 
 			if res.FilesExtracted != 0 {
 				t.Errorf("files_extracted = %d for an entry whose close failed", res.FilesExtracted)
@@ -960,6 +961,13 @@ func TestExtractArchiveReportsACloseFailure(t *testing.T) {
 			assertFailureNamed(t, res, "a.txt")
 			if !strings.Contains(strings.Join(res.Failures, "\n"), "injected close failure") {
 				t.Errorf("failures %q do not carry the reason", res.Failures)
+			}
+			entries, err := os.ReadDir(dest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Errorf("a failed close left destination entries %v; want neither an entry nor a temp file", entries)
 			}
 		})
 	}

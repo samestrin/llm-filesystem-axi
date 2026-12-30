@@ -56,6 +56,13 @@ func TestWriteEntryRechecksDestinationWithoutConfirm(t *testing.T) {
 			if err != nil || string(got) != "old" {
 				t.Errorf("a.txt = %q, %v; want its original content", got, err)
 			}
+			entries, err := os.ReadDir(dest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 || entries[0].Name() != "a.txt" {
+				t.Errorf("destination entries = %v, want only a.txt with no temp file", entries)
+			}
 		})
 	}
 }

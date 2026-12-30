@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // DiskUsageOptions contains input parameters for GetDiskUsage
@@ -869,28 +871,68 @@ func resolvesInside(realDest, dir string) error {
 }
 
 // createExtractedFile is a variable so a test can make Close fail, which no
-// real test filesystem does.
+// real test filesystem does. Extraction calls it only for a new temp path;
+// exclusive creation with 0666 gives the installed file os.Create's mode.
 var createExtractedFile = func(path string) (io.WriteCloser, error) {
-	return os.Create(path)
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+}
+
+func createExtractedTempFile(target string) (io.WriteCloser, string, error) {
+	path := filepath.Join(filepath.Dir(target), ".llmfs-extract-"+rand.Text())
+	out, err := createExtractedFile(path)
+	return out, path, err
 }
 
 // Tests inject an Lstat failure to prove that an unconfirmed recheck fails the
 // entry instead of proceeding to os.Create with an unknown destination state.
 var extractDestinationLstat = os.Lstat
+var linkExtractedTempFile = os.Link
+var renameExtractedTempFile = os.Rename
+var chmodExtractedTempFile = os.Chmod
+
+func extractHardLinkUnsupported(err error) bool {
+	return errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.EPERM)
+}
+
+func installUnconfirmedExtractedFile(tmpName, path string) error {
+	err := linkExtractedTempFile(tmpName, path)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("destination %s already exists; replacing it requires --confirm", path)
+	}
+	if !extractHardLinkUnsupported(err) {
+		return err
+	}
+
+	// Some filesystems cannot hard-link. The immediate recheck is the
+	// pre-existing race mitigation; rename alone would replace a late file.
+	_, statErr := extractDestinationLstat(path)
+	if statErr == nil {
+		return fmt.Errorf("destination %s already exists; replacing it requires --confirm", path)
+	}
+	if !os.IsNotExist(statErr) {
+		return fmt.Errorf("cannot recheck destination %s: %w", path, statErr)
+	}
+	return renameExtractedTempFile(tmpName, path)
+}
 
 // writeEntry writes one regular file and counts it. Every error is the
 // entry's failure: mkdir, create, copy and close were each discarded once, and
 // a dropped Close error is how a write that never reached the disk got counted.
 //
 // A symlink already at the target path is refused rather than followed.
-// os.Create follows it, and entryTarget only compares names lexically, so a
-// link planted in the destination made the entry write outside it. The parent
-// is resolved again once MkdirAll has made it, so it is the directory that now
-// exists, not the one entryTarget saw, that must be inside realDest.
+// entryTarget only compares names lexically, so a link planted in the
+// destination once made the entry write outside it. The parent is resolved
+// again once MkdirAll has made it, so it is the directory that now exists, not
+// the one entryTarget saw, that must be inside realDest.
 //
-// Without confirmation, Lstat also rechecks the preflight's answer immediately
-// before creation. A path that appeared in between, including an earlier entry
-// with the same name, fails this entry instead of being replaced silently.
+// The entry is complete in a beside-the-target temp file before it is moved
+// into place. Without confirmation, os.Link installs it exclusively: a target
+// that appeared after the scan wins, and this entry fails instead of replacing
+// it. Filesystems without hard links use an immediate Lstat recheck before
+// rename, the narrower race window the previous implementation used.
 func writeEntry(path, entry, realDest string, r io.Reader, tally *extractTally) {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		tally.fail(entry, err)
@@ -907,27 +949,32 @@ func writeEntry(path, entry, realDest string, r io.Reader, tally *extractTally) 
 		tally.fail(entry, fmt.Errorf("refused: destination path is a symlink"))
 		return
 	}
-	if !tally.confirm {
-		if existed {
-			tally.fail(entry, fmt.Errorf("destination %s already exists; replacing it requires --confirm", path))
-			return
+	if existed && !prior.Mode().IsRegular() {
+		if prior.IsDir() {
+			// The confirmed case keeps its os.Create failure. The unconfirmed
+			// case uses it too: --confirm cannot make a directory writable.
+			_, err := os.Create(path)
+			tally.fail(entry, err)
+		} else {
+			tally.fail(entry, fmt.Errorf("open %s: not a regular file", path))
 		}
-		if statErr != nil && !os.IsNotExist(statErr) {
-			tally.fail(entry, fmt.Errorf("cannot recheck destination %s: %w", path, statErr))
-			return
-		}
+		return
+	}
+	if !tally.confirm && existed {
+		tally.fail(entry, fmt.Errorf("destination %s already exists; replacing it requires --confirm", path))
+		return
+	}
+	if statErr != nil && !os.IsNotExist(statErr) {
+		tally.fail(entry, fmt.Errorf("cannot recheck destination %s: %w", path, statErr))
+		return
 	}
 
-	out, err := createExtractedFile(path)
+	out, tmpName, err := createExtractedTempFile(path)
 	if err != nil {
 		tally.fail(entry, err)
 		return
 	}
-	// Create has truncated the old file, so it is overwritten whether or not
-	// the copy that follows succeeds.
-	if existed {
-		tally.overwritten++
-	}
+	defer func() { _ = os.Remove(tmpName) }()
 
 	// One byte past what is left shows the entry would cross the byte cap
 	// without inflating any more of it than that.
@@ -948,8 +995,6 @@ func writeEntry(path, entry, realDest string, r io.Reader, tally *extractTally) 
 	}
 	if tally.maxBytes >= 0 && tally.bytes > tally.maxBytes {
 		_ = out.Close()
-		// A partial file is not the entry; leaving it would look extracted.
-		_ = os.Remove(path)
 		tally.fail(entry, fmt.Errorf("refused: more than %d bytes in total (--max-bytes); extraction stopped here", tally.maxBytes))
 		tally.stopped = true
 		return
@@ -957,6 +1002,25 @@ func writeEntry(path, entry, realDest string, r io.Reader, tally *extractTally) 
 	if err := out.Close(); err != nil {
 		tally.fail(entry, fmt.Errorf("close: %w", err))
 		return
+	}
+
+	if existed {
+		if err := chmodExtractedTempFile(tmpName, prior.Mode().Perm()); err != nil {
+			tally.fail(entry, fmt.Errorf("chmod: %w", err))
+			return
+		}
+	}
+	if !tally.confirm {
+		if err := installUnconfirmedExtractedFile(tmpName, path); err != nil {
+			tally.fail(entry, err)
+			return
+		}
+	} else if err := renameExtractedTempFile(tmpName, path); err != nil {
+		tally.fail(entry, err)
+		return
+	}
+	if existed {
+		tally.overwritten++
 	}
 	tally.extracted++
 }
