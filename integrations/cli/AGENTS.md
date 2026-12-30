@@ -16,9 +16,11 @@ Every command takes `--help`. Run `llm-filesystem` with no arguments to see the 
 
 | Command | Use it for |
 |---|---|
-| `read-file` | Read one file, optionally a line range or byte window |
+| `read-file` | Read one file, optionally a line range or byte window — never both |
 | `read-multiple-files` | Read several files in one call |
-| `extract-lines` | Pull specific lines, a range, or lines matching a pattern |
+| `extract-lines` | Pull specific lines, a range, or lines matching a pattern — one selector per call |
+
+Selector flags that cannot combine are refused, exit `2`, before the file is opened, naming both: `extract-lines` takes exactly one of `--pattern`, `--lines` or `--start`/`--end` (and `--start` needs `--end`, `--end` needs `--start`, `--context` needs `--pattern`); `read-file --start-offset` cannot combine with `--line-start` or `--line-count`. Given two, one used to win and the other was dropped silently, so a caller believed a filter ran that did not.
 
 A file with a NUL in its first 512 bytes is binary: `read-file`, `extract-lines` and `read-multiple-files` exit `0` with `binary: true`, empty `content`, the file's `size` and a `note` saying it is binary and how to inspect it, instead of returning its bytes rewritten as U+FFFD. Any window or line range gets the same verdict. A binary entry in `read-multiple-files` counts as a success and spends none of the size budget.
 
@@ -43,9 +45,11 @@ A read whose content holds invalid UTF-8 comes back with each bad byte rewritten
 | `edit-block` | Replace one block of text |
 | `edit-blocks` | Apply several replacements to one file |
 | `edit-multiple-blocks` | Edit several parts of a file with different modes |
-| `edit-file` | Line-based insert, replace or delete |
+| `edit-file` | Line-based insert, replace or delete; `--content` is refused with `delete` |
 | `safe-edit` | Edit with a backup, and `--dry-run` to preview |
 | `search-and-replace` | Regex replace across many files |
+
+`edit-file --operation delete` refuses `--content`, even `--content ""`, exit `2`, before the file is touched — the content used to be dropped and the line deleted anyway.
 
 `edit-block`, `safe-edit`, `edit-blocks` and `edit-multiple-blocks` require their old text to match exactly once by default. Use `--replace-all` to replace every occurrence; without it, an ambiguous match refuses the edit. For example: `llm-filesystem edit-block --path file.txt --old "foo" --new "bar" --replace-all`.
 
