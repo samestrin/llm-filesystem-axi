@@ -954,6 +954,8 @@ type ExtractLinesOptions struct {
 	LineNumbers  []int
 	StartLine    int
 	EndLine      int
+	StartSet     bool // --start was given, which a StartLine of 0 does not show
+	EndSet       bool // --end was given, which an EndLine of 0 does not show
 	Pattern      string
 	ContextLines int
 	AllowedDirs  []string
@@ -1015,12 +1017,15 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 	// two, one won and the other was dropped without a word, so a caller
 	// believed a filter ran that did not (epic 55 T1). Refused before the
 	// pairing checks below, so a lone --start is not told to add an --end that
-	// --pattern would then refuse.
+	// --pattern would then refuse. An explicit --start 0 or --end 0 is given
+	// too: it read as unset, and the other selector ran (epic 60 T2).
+	startGiven := opts.StartSet || opts.StartLine > 0
+	endGiven := opts.EndSet || opts.EndLine > 0
 	var rangeFlags []string
-	if opts.StartLine > 0 {
+	if startGiven {
 		rangeFlags = append(rangeFlags, "--start")
 	}
-	if opts.EndLine > 0 {
+	if endGiven {
 		rangeFlags = append(rangeFlags, "--end")
 	}
 	if opts.Pattern != "" && len(opts.LineNumbers) > 0 {
@@ -1036,10 +1041,10 @@ func ExtractLines(opts ExtractLinesOptions) (*ExtractLinesResult, error) {
 	// range past the end. None is a question about the file, so none is
 	// worth reading it for. --start equal to --end is one line: both ends are
 	// inclusive.
-	if opts.StartLine > 0 && opts.EndLine <= 0 {
+	if startGiven && opts.EndLine <= 0 {
 		return nil, usageErrorf("--end is required with --start")
 	}
-	if opts.EndLine > 0 && opts.StartLine <= 0 {
+	if endGiven && opts.StartLine <= 0 {
 		return nil, usageErrorf("--start is required with --end")
 	}
 	if opts.StartLine > 0 && opts.StartLine > opts.EndLine {

@@ -254,6 +254,8 @@ func extractLinesCmd() *cobra.Command {
 				LineNumbers:  lineNumbers,
 				StartLine:    startLine,
 				EndLine:      endLine,
+				StartSet:     cmd.Flags().Changed("start"),
+				EndSet:       cmd.Flags().Changed("end"),
 				Pattern:      pattern,
 				ContextLines: contextLines,
 				AllowedDirs:  GetAllowedDirs(),

@@ -91,6 +91,10 @@ func TestNegativeReadFlagIsRefusedBeforeReading(t *testing.T) {
 // default, so it must produce the same bytes as the call that leaves the flag
 // off; a refusal that caught zero along with the negatives would break every
 // caller passing 0 for "the default".
+//
+// extract-lines --start and --end are the exception: epic 60 T2 counts an
+// explicit 0 as given, and TestExtractLinesRefusesSelectorsThatCannotCombine
+// has their cases.
 func TestZeroReadFlagMatchesUnset(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -98,8 +102,6 @@ func TestZeroReadFlagMatchesUnset(t *testing.T) {
 	}{
 		{"read-file line flags 0",
 			[]string{"read-file", "--line-start", "0", "--line-count", "0", "--start-offset", "0"}, []string{"read-file"}},
-		{"extract-lines start and end 0 with lines",
-			[]string{"extract-lines", "--lines", "2", "--start", "0", "--end", "0"}, []string{"extract-lines", "--lines", "2"}},
 		{"extract-lines context 0",
 			[]string{"extract-lines", "--pattern", "two", "--context", "0"}, []string{"extract-lines", "--pattern", "two"}},
 	}

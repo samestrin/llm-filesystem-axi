@@ -501,6 +501,19 @@ func TestExtractLinesRefusesSelectorsThatCannotCombine(t *testing.T) {
 		{"lines and end", []string{"--lines", "1", "--end", "3"}, "--lines cannot be combined with --end"},
 		// 0 is a value given to --lines, not --lines left unset.
 		{"pattern and line 0", []string{"--pattern", "two", "--lines", "0"}, "--pattern cannot be combined with --lines"},
+		// Nor is an explicit --start 0 or --end 0 a flag left unset: both ran the
+		// other selector, exit 0, or printed an empty result alone (epic 60 T2).
+		{"pattern and start 0", []string{"--pattern", "two", "--start", "0"}, "--pattern cannot be combined with --start"},
+		{"pattern and end 0", []string{"--pattern", "two", "--end", "0"}, "--pattern cannot be combined with --end"},
+		{"pattern and range 0", []string{"--pattern", "two", "--start", "0", "--end", "0"}, "--pattern cannot be combined with --start and --end"},
+		{"lines and start 0", []string{"--lines", "1", "--start", "0"}, "--lines cannot be combined with --start"},
+		{"lines and end 0", []string{"--lines", "1", "--end", "0"}, "--lines cannot be combined with --end"},
+		{"lines and range 0", []string{"--lines", "1", "--start", "0", "--end", "0"}, "--lines cannot be combined with --start and --end"},
+		{"start 0 alone", []string{"--start", "0"}, "--end is required with --start"},
+		{"end 0 alone", []string{"--end", "0"}, "--start is required with --end"},
+		{"range 0", []string{"--start", "0", "--end", "0"}, "--end is required with --start"},
+		{"start 0 with end", []string{"--start", "0", "--end", "2"}, "--start is required with --end"},
+		{"start with end 0", []string{"--start", "2", "--end", "0"}, "--end is required with --start"},
 		{"end without start", []string{"--end", "2"}, "--start is required with --end"},
 		{"context and lines", []string{"--context", "1", "--lines", "2"}, "--context applies only with --pattern"},
 		{"context and range", []string{"--context", "1", "--start", "2", "--end", "2"}, "--context applies only with --pattern"},
@@ -530,8 +543,9 @@ func TestExtractLinesRefusesSelectorsThatCannotCombine(t *testing.T) {
 
 // Epic 55 T1: the refusals must not catch a call that selects one way. Each
 // output here is what the binary built at 56e8ec7, before them, printed; the
-// goldens in TestTextFileReadOutputIsUnchanged cover the same without --context
-// or a zero, which spells out "unset" and so combines with anything.
+// goldens in TestTextFileReadOutputIsUnchanged cover the same without --context,
+// whose zero spells out "no context" and so combines with anything. The zeros
+// of --start and --end did too until epic 60 T2 counted them as given.
 func TestExtractLinesSingleSelectorIsUnchanged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "f.txt")
 	mustWrite(t, path, "a1\nb2\na3\nb4\n")
@@ -542,10 +556,11 @@ func TestExtractLinesSingleSelectorIsUnchanged(t *testing.T) {
 		want string // the content as TOON quotes it
 		n    int
 	}{
-		{"lines", []string{"--lines", "4,1", "--context", "0", "--start", "0", "--end", "0"}, `"1: a1\n4: b4\n"`, 2},
+		{"lines", []string{"--lines", "4,1", "--context", "0"}, `"1: a1\n4: b4\n"`, 2},
 		{"range", []string{"--start", "2", "--end", "3", "--context", "0"}, `"2: b2\n3: a3\n"`, 2},
-		{"pattern", []string{"--pattern", "a", "--context", "0", "--start", "0", "--end", "0"}, `"1: a1\n-- match at line 1 --\n3: a3\n-- match at line 3 --\n"`, 2},
+		{"pattern", []string{"--pattern", "a", "--context", "0"}, `"1: a1\n-- match at line 1 --\n3: a3\n-- match at line 3 --\n"`, 2},
 		{"pattern with context", []string{"--pattern", "a3", "--context", "1"}, `"2: b2\n3: a3\n4: b4\n"`, 3},
+		{"no selector", nil, `""`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stdout, stderr, code := runCLI(t, append([]string{"--format", "toon", "extract-lines", "--path", path}, tc.args...)...)
