@@ -227,6 +227,84 @@ func TestExtractGateGuardFlagsMissingStatement(t *testing.T) {
 	}
 }
 
+// extractLateFileProblems returns one message per missing part of the epic 56
+// claim and one per stale mitigation claim: the exit-2 refusal covers the
+// replacements the entry-list scan finds before extraction starts, and a file
+// that appears at a target after the scan fails its entry instead of being
+// replaced. T1 (#245) made the unconfirmed install exclusive — a complete
+// beside-the-target temp file is hard-linked into place and a late target
+// wins — so the docs may no longer call the extract-archive write-time recheck
+// "a mitigation, not an atomic guarantee". The sync-directories paragraph
+// keeps its own still-true mitigation wording, so the stale-phrase check is
+// scoped to paragraphs that also talk about extraction.
+func extractLateFileProblems(body string) []string {
+	var out []string
+	flat := strings.Join(strings.Fields(body), " ")
+	for _, want := range []string{
+		"before extraction starts",
+		"a file that appears at a target after the scan",
+		"fails that entry with exit `1` instead of being replaced",
+	} {
+		if !strings.Contains(flat, want) {
+			out = append(out, "missing "+want+" from the extract late-file statement")
+		}
+	}
+	for _, para := range strings.Split(body, "\n\n") {
+		np := strings.Join(strings.Fields(para), " ")
+		if strings.Contains(np, "extract") && strings.Contains(np, "mitigation, not an atomic guarantee") {
+			out = append(out, `still calls the extract-archive write-time recheck "a mitigation, not an atomic guarantee"`)
+		}
+	}
+	return out
+}
+
+// Defends epic 56 T2: T1 stopped extract-archive replacing a target that
+// appeared after the scan, but all three docs still told agents the write-time
+// recheck is "a mitigation, not an atomic guarantee" — true of the os.Create
+// it replaced, not of the exclusive install. An agent trusting the old
+// sentence treats a silent replacement as still possible where the binary now
+// fails the entry, and the docs miss the one guarantee T1 added.
+func TestDocsStateTheExtractLateFileRule(t *testing.T) {
+	for _, doc := range []string{
+		"../../../README.md",
+		"../../../docs/llm-filesystem-commands.md",
+		"../../../integrations/cli/AGENTS.md",
+	} {
+		body, err := os.ReadFile(doc)
+		if err != nil {
+			t.Fatalf("reading %s: %v", doc, err)
+		}
+		for _, msg := range extractLateFileProblems(string(body)) {
+			t.Errorf("%s: %s", doc, msg)
+		}
+	}
+}
+
+// Proves the extract late-file guard can fail: the pre-T1 mitigation sentence
+// is flagged when it sits beside extract-archive, the identical phrase in a
+// sync-directories paragraph is not, and a doc silent on the claim is flagged
+// on all three parts and on none of them as a mitigation.
+func TestExtractLateFileGuardFlagsStaleClaim(t *testing.T) {
+	good := "`extract-archive` checks the archive first. The exit `2` refusal covers every replacement found before extraction starts. A run without `--confirm` installs each entry exclusively: a file that appears at a target after the scan fails that entry with exit `1` instead of being replaced."
+	if p := extractLateFileProblems(good); len(p) != 0 {
+		t.Errorf("the corrected claim was flagged: %v", p)
+	}
+	stale := "`extract-archive` requires `--confirm` to replace a file. A run without `--confirm` checks each path again just before writing it; it is a mitigation, not an atomic guarantee. The exit `2` refusal covers replacements found before extraction starts, and a file that appears at a target after the scan fails that entry with exit `1` instead of being replaced."
+	if p := extractLateFileProblems(stale); len(p) != 1 || !strings.Contains(p[0], "mitigation") {
+		t.Errorf("the stale mitigation sentence gave %d problems, want the mitigation flag: %v", len(p), p)
+	}
+	sync := "A real run without `--confirm` also `Lstat`s the destination again immediately before each copy; it is a mitigation, not an atomic guarantee — a destination can still appear between the recheck and the final rename."
+	p := extractLateFileProblems(sync)
+	if len(p) != 3 {
+		t.Errorf("a sync-only paragraph gave %d problems, want the 3 missing claims: %v", len(p), p)
+	}
+	for _, msg := range p {
+		if strings.Contains(msg, "mitigation") {
+			t.Errorf("the sync-directories mitigation wording was flagged: %s", msg)
+		}
+	}
+}
+
 // agentsGatedRows are the integrations/cli/AGENTS.md command-table rows that
 // state a --confirm gate.
 var agentsGatedRows = []string{"copy-file", "move-file", "delete-file", "extract-archive"}
