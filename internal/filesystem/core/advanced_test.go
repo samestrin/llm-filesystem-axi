@@ -1103,10 +1103,10 @@ func TestCompressFilesReportsAMissingInput(t *testing.T) {
 	}
 }
 
-// Inside a directory input, an add error (here a dangling symlink, which Walk
-// hands over as a file that cannot be opened) and a Walk error (a subdirectory
-// that cannot be read) were each answered `return nil` and dropped.
-func TestCompressFilesReportsWalkAndAddErrors(t *testing.T) {
+// A Walk error inside a directory input was answered `return nil` and dropped.
+// The readability preflight now returns that error before creating an archive.
+// A mode-000 subdirectory supplies a real walk error on non-root runners.
+func TestCompressFilesRefusesWalkErrorsBeforeWriting(t *testing.T) {
 	for _, format := range compressFormats {
 		t.Run(format, func(t *testing.T) {
 			src := filepath.Join(t.TempDir(), "src")
@@ -1120,10 +1120,6 @@ func TestCompressFilesReportsWalkAndAddErrors(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(locked, "hidden.txt"), []byte("h"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			dangling := filepath.Join(src, "dangling")
-			if err := os.Symlink(filepath.Join(src, "nowhere"), dangling); err != nil {
-				t.Fatal(err)
-			}
 			if err := os.Chmod(locked, 0o000); err != nil {
 				t.Fatal(err)
 			}
@@ -1131,17 +1127,46 @@ func TestCompressFilesReportsWalkAndAddErrors(t *testing.T) {
 			if _, err := os.ReadDir(locked); err == nil {
 				t.Skip("running as a user that can read a mode-000 directory")
 			}
+			out := filepath.Join(t.TempDir(), "out."+format)
+
+			res, err := CompressFiles(CompressFilesOptions{Paths: []string{src}, Output: out, Format: format})
+			if err == nil || res != nil {
+				t.Fatalf("CompressFiles returned result %+v and error %v for an unreadable tree", res, err)
+			}
+			if !strings.Contains(err.Error(), locked) || !strings.Contains(err.Error(), "permission denied") {
+				t.Errorf("error %q does not name %s and the permission reason", err, locked)
+			}
+			if _, statErr := os.Lstat(out); !os.IsNotExist(statErr) {
+				t.Errorf("archive exists after the preflight refusal, or stat failed unexpectedly: %v", statErr)
+			}
+		})
+	}
+}
+
+// An add error inside a readable directory is still a reported partial run: the
+// readable file is archived and the dangling link is named in failures.
+func TestCompressFilesReportsAddErrors(t *testing.T) {
+	for _, format := range compressFormats {
+		t.Run(format, func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), "src")
+			if err := os.MkdirAll(src, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("a"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			dangling := filepath.Join(src, "dangling")
+			if err := os.Symlink(filepath.Join(src, "nowhere"), dangling); err != nil {
+				t.Fatal(err)
+			}
 
 			res := compress(t, format, filepath.Join(t.TempDir(), "out."+format), src)
 
-			if res.FilesAdded != 1 || res.Failed != 2 || res.Success {
-				t.Errorf("want files_added 1, failed 2, success false; got %+v", res)
+			if res.FilesAdded != 1 || res.Failed != 1 || res.Success {
+				t.Errorf("want files_added 1, failed 1, success false; got %+v", res)
 			}
-			joined := strings.Join(res.Failures, "\n")
-			for _, want := range []string{dangling + ": ", locked + ": "} {
-				if !strings.Contains(joined, want) {
-					t.Errorf("failures %q do not name %s", res.Failures, want)
-				}
+			if len(res.Failures) != 1 || !strings.HasPrefix(res.Failures[0], dangling+": ") {
+				t.Errorf("failures %q do not name %s", res.Failures, dangling)
 			}
 		})
 	}

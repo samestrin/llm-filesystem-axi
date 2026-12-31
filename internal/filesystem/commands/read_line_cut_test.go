@@ -53,6 +53,22 @@ func TestReadFileCutLineWindowSaysSo(t *testing.T) {
 			"a\n" + strings.Repeat("b", 16), 1, 45,
 			"the size budget cut the line window: 1 line of 3 came back in full; the last line returned was cut part way",
 			" --line-start 2 --line-count 2"},
+		// Epic 60 T1: "1 line of 3" read as a request for 3 when 9 were asked
+		// for, so a window that held fewer lines than the request names both.
+		{"more lines asked for than the window held", greek, []string{"--line-count", "9", "--max-size", "8"},
+			"alpha\n", 1, 17,
+			"the size budget cut the line window: 1 line of 3 came back in full (--line-count asked for 9, the window held 3)",
+			" --line-start 2 --line-count 8"},
+		// The window held 2 here, not the file's 3, so the note must not say
+		// the file has that many.
+		{"more lines asked for from a later start", greek, []string{"--line-start", "2", "--line-count", "9", "--max-size", "3"},
+			"be", 0, 17,
+			"the size budget cut the line window: 0 lines of 2 came back in full (--line-count asked for 9, the window held 2); the last line returned was cut part way",
+			" --line-start 2 --line-count 9 --max-size -1"},
+		{"exactly the lines the window held", greek, []string{"--line-count", "3", "--max-size", "8"},
+			"alpha\n", 1, 17,
+			"the size budget cut the line window: 1 line of 3 came back in full",
+			" --line-start 2 --line-count 2"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

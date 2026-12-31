@@ -340,11 +340,9 @@ func CheckDeletable(path string) error {
 // checkTreeLinks refuses a directory tree holding a symlink that resolves
 // outside the allowed dirs. A copy, sync or archive of the tree follows such a
 // link and reads the outside file in, though the tree's root passed the check.
+// The readability walk also runs without allowed dirs; only containment is skipped then.
 // It runs before anything is written.
 func checkTreeLinks(root string, allowedDirs []string) error {
-	if len(allowedDirs) == 0 {
-		return nil
-	}
 	real, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

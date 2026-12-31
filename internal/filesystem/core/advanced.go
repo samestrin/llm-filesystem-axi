@@ -1262,6 +1262,11 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 	if !srcInfo.IsDir() {
 		return nil, fmt.Errorf("source is not a directory: %s", normalizedSrc)
 	}
+	// Before the tree preflights, as in CopyFile: whatever they would meet in
+	// the tree, a sync into itself is a usage error first (epic 59 T2).
+	if err := CheckNotIntoItself(normalizedSrc, normalizedDst); err != nil {
+		return nil, err
+	}
 	if err := checkTreeLinks(normalizedSrc, opts.AllowedDirs); err != nil {
 		return nil, err
 	}
@@ -1269,9 +1274,6 @@ func SyncDirectories(opts SyncDirectoriesOptions) (*SyncResult, error) {
 		return nil, err
 	}
 	if err := checkSyncTreeDestRegular(normalizedSrc, normalizedDst); err != nil {
-		return nil, err
-	}
-	if err := CheckNotIntoItself(normalizedSrc, normalizedDst); err != nil {
 		return nil, err
 	}
 	if !opts.DryRun && !opts.Confirm {

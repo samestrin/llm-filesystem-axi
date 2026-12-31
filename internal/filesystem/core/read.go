@@ -261,6 +261,11 @@ func ReadFile(opts ReadFileOptions) (*ReadFileResult, error) {
 		res.Truncated = true
 		res.TotalSize = totalSize
 		res.Note = fmt.Sprintf("the size budget cut the line window: %s of %d came back in full", countOf(lines, "line"), windowLines)
+		// The file ended before the request did, so windowLines alone would read
+		// as the number asked for (epic 60 T1).
+		if opts.LineCount > windowLines {
+			res.Note += fmt.Sprintf(" (--line-count asked for %d, the window held %d)", opts.LineCount, windowLines)
+		}
 		if content != "" && !strings.HasSuffix(content, "\n") {
 			res.Note += "; the last line returned was cut part way"
 		}
