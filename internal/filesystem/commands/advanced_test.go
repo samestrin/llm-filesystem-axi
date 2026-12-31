@@ -450,6 +450,48 @@ func TestExtractArchiveCleanRunExitsZero(t *testing.T) {
 	}
 }
 
+// With no --allowed-dirs, checkTreeLinks returned before walking, so an
+// unreadable subdirectory was discovered only while the archive was being
+// written. The command must refuse during preflight and leave no partial archive.
+func TestCompressFilesRefusesUnreadableTreeBeforeWriting(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read a mode-000 directory")
+	}
+
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	locked := filepath.Join(src, "locked")
+	if err := os.MkdirAll(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "readable.txt"), []byte("readable"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "hidden.txt"), []byte("hidden"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if _, err := os.ReadDir(locked); err == nil {
+		t.Skip("running as a user that can read a mode-000 directory")
+	}
+	output := filepath.Join(dir, "output.zip")
+
+	out, _, code := runCLI(t, "compress-files", "--paths", src, "--output", output)
+
+	if code != 1 {
+		t.Errorf("an unreadable tree exited %d, want 1:\n%s", code, out)
+	}
+	if !strings.Contains(out, locked) || !strings.Contains(out, "permission denied") {
+		t.Errorf("the refusal does not name the unreadable directory and reason:\n%s", out)
+	}
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Errorf("archive exists after the preflight refusal, or stat failed unexpectedly: %v", err)
+	}
+}
+
 // compress-files --paths ok.txt,missing.txt printed files_added: 1,
 // success: true and exited 0. A partial run now says so in every format and
 // exits 1 (owner decision Q2), after printing the result.
