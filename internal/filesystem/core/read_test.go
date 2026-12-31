@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -810,6 +811,40 @@ func TestExtractLinesBasic(t *testing.T) {
 			t.Error("Expected error for empty path")
 		}
 	})
+}
+
+// Epic 60 T2: StartSet and EndSet say an explicit 0 was given, which StartLine
+// and EndLine cannot, and a caller that sets neither gets what it always did.
+// The path does not exist, so a UsageError also shows nothing was opened.
+func TestExtractLinesCountsAnExplicitZeroAsGiven(t *testing.T) {
+	absent := filepath.Join(t.TempDir(), "absent")
+	for name, tc := range map[string]struct {
+		opts ExtractLinesOptions
+		want string
+	}{
+		"pattern and start": {ExtractLinesOptions{Pattern: "x", StartSet: true}, "--pattern cannot be combined with --start"},
+		"lines and end":     {ExtractLinesOptions{LineNumbers: []int{1}, EndSet: true}, "--lines cannot be combined with --end"},
+		"start alone":       {ExtractLinesOptions{StartSet: true}, "--end is required with --start"},
+		"end alone":         {ExtractLinesOptions{EndSet: true}, "--start is required with --end"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.opts.Path = absent
+			_, err := ExtractLines(tc.opts)
+			var usage *UsageError
+			if !errors.As(err, &usage) || err.Error() != tc.want {
+				t.Errorf("err = %v, want a UsageError reading %q", err, tc.want)
+			}
+		})
+	}
+
+	path := filepath.Join(t.TempDir(), "f.txt")
+	if err := os.WriteFile(path, []byte("x\ny\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ExtractLines(ExtractLinesOptions{Path: path, LineNumbers: []int{2}})
+	if err != nil || got.Content != "2: y\n" {
+		t.Errorf("neither flag set: got %+v, %v; want line 2 alone", got, err)
+	}
 }
 
 // The other half of debt c30b86bc: with every path present, total_size is the
