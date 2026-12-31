@@ -41,7 +41,9 @@ func TestTreeChecksLeaveMissingRootsToTheOperation(t *testing.T) {
 	}
 }
 
-// EvalSymlinks errors other than not-exist belong to the preflight. A self-loop
+// EvalSymlinks errors other than not-exist belong to the preflight, including
+// when there are no allowed dirs and only the readability walk is needed. A
+// self-loop
 // is invisible to filepath.Walk, which only lstats the link, so returning nil
 // would let every caller proceed without inspecting the tree it will follow.
 func TestTreeChecksReturnSymlinkLoopErrors(t *testing.T) {
@@ -60,8 +62,8 @@ func TestTreeChecksReturnSymlinkLoopErrors(t *testing.T) {
 		t.Fatalf("setup: filepath.Walk(%s) = %v, want nil", loop, err)
 	}
 
-	if err := checkTreeLinks(loop, nil); err != nil {
-		t.Errorf("checkTreeLinks with no allowed dirs = %v, want its early nil return", err)
+	if err := checkTreeLinks(loop, nil); err == nil || err.Error() != want.Error() {
+		t.Errorf("checkTreeLinks with no allowed dirs = %v, want the resolution error", err)
 	}
 	checks := map[string]func() error{
 		"checkTreeRegular": func() error { return checkTreeRegular(loop) },
